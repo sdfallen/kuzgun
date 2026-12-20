@@ -1,0 +1,9 @@
+Freefall 0.3.0 • Windows native edition
+Freefall contributors, MIT. See Freefall-LICENSE.txt.
+Python 3.13.17 and included libraries retain their licenses in engine.
+Vosk API 0.3.45 and vosk-model-small-tr-0.3, Alpha Cephei, Apache License 2.0.
+https://alphacephei.com/vosk/models
+https://github.com/alphacep/vosk-api
+Vosk DLLs are unmodified. GCC runtime libraries are covered by GPLv3 with the GCC Runtime Library Exception.
+https://gcc.gnu.org/onlinedocs/libstdc++/manual/license.html
+This build does not include Codex or account data.

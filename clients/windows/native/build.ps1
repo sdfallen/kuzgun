@@ -1,0 +1,37 @@
+param([string]$Repo=(Resolve-Path "$PSScriptRoot\..\..\..").Path,
+      [string]$Work=(Join-Path $env:TEMP "freefall-native-build"),
+      [string]$Output=$Work, [switch]$Runtime, [switch]$Installer, [switch]$Smoke)
+$ErrorActionPreference="Stop"
+$stage=Join-Path $Work stage
+$cache=Join-Path $Work cache
+New-Item -ItemType Directory -Force -Path $stage,$cache,$Output | Out-Null
+$py=Join-Path $Repo ".venv\Scripts\python.exe"
+if ($Runtime) {
+    if (!(Test-Path "$cache\tr.zip")) {
+        Invoke-WebRequest "https://alphacephei.com/vosk/models/vosk-model-small-tr-0.3.zip" -OutFile "$cache\tr.zip"
+    }
+    if (!(Test-Path "$cache\vosk-0.3.45-py3-none-win_amd64.whl")) {
+        & $py -m pip download vosk==0.3.45 --no-deps --only-binary=:all: -d $cache
+    }
+    & $py "$PSScriptRoot\package.py" $Repo $stage $cache
+    if($LASTEXITCODE){throw "Runtime failed"}
+}
+foreach ($name in "bridge.py","target.py","speech.py") {
+    Copy-Item -LiteralPath "$PSScriptRoot\$name" -Destination "$stage\engine\$name"
+}
+$fw="$env:windir\Microsoft.NET\Framework64\v4.0.30319"
+$ref="mscorlib","System","System.Core","System.Drawing","System.Windows.Forms","System.Web.Extensions","System.Xaml","System.Xml","WPF\PresentationCore","WPF\PresentationFramework","WPF\WindowsBase"
+$refs=$ref | ForEach-Object {"/r:$fw\$_.dll"}
+$sdk=(dotnet --version).Trim()
+$compiler="$env:ProgramFiles\dotnet\sdk\$sdk\Roslyn\bincore\csc.dll"
+$sources=Get-ChildItem -Path "$PSScriptRoot\*.cs" | ForEach-Object FullName
+& dotnet $compiler /nologo /nostdlib /target:winexe /platform:x64 /optimize+ /utf8output $refs $sources "/win32icon:$PSScriptRoot\Freefall.ico" "/resource:$PSScriptRoot\Panel.xaml,Panel.xaml" "/out:$stage\Freefall.exe"
+if($LASTEXITCODE){throw "Build failed"}
+if ($Smoke) {
+    & dotnet $compiler /nologo /nostdlib /target:exe /main:Smoke /platform:x64 /optimize+ /utf8output $refs $sources "$PSScriptRoot\tests\Smoke.cs" "/win32icon:$PSScriptRoot\Freefall.ico" "/resource:$PSScriptRoot\Panel.xaml,Panel.xaml" "/out:$Work\Smoke.exe"
+    if($LASTEXITCODE){throw "Smoke build failed"}
+}
+if ($Installer) {
+    & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /Qp "/DStage=$stage" "/O$Output" "$PSScriptRoot\setup.iss"
+    if($LASTEXITCODE){throw "Inno Setup failed"}
+}
