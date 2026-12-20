@@ -41,7 +41,7 @@ for rel in ["win32/win32gui.pyd", "win32/win32process.pyd", "win32/win32api.pyd"
             "pywin32_system32/pywintypes313.dll"]:
     shutil.copy2(site/rel, dest/Path(rel).name)
 tree(repo/"src/freefall", dest/"freefall")
-for name in ("bridge.py", "target.py", "speech.py"):
+for name in ("bridge.py", "speech.py"):
     shutil.copy2(here/name, dest/name)
 (dest/"python313._pth").write_text("Lib\nDLLs\n.\n", encoding="ascii")
 shutil.copy2(repo/"LICENSE", out/"Freefall-LICENSE.txt")

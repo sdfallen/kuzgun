@@ -224,6 +224,9 @@ class BrainConfig:
     # the system, reach another app or copy the whole screen. Refused here
     # like Background's, with the rest of that turn.
     private_drive: bool = False
+    # Close the model's reply as soon as its `done` line is parsed instead of
+    # waiting for the stream to end (the desktop client: done is always last).
+    stop_at_done: bool = False
 
 
 # macOS chords loginwindow handles even when posted to one app's process
@@ -1897,6 +1900,7 @@ class Brain:
                     done_queued = True
 
         guard = StreamGuard()
+        finished_early = False
         try:
             async for raw_chunk in stream:
                 now = self.clock.now()
@@ -1924,6 +1928,9 @@ class Brain:
                     parsed = parser.feed(chunk)
                     handle(parsed, now, line_start)
                     line_start = now if parser.buffer.strip() else None
+                    if done_queued and self.cfg.stop_at_done:
+                        finished_early = True
+                        break
                 else:
                     parser.feed(chunk)
             else:
@@ -1971,7 +1978,7 @@ class Brain:
             if replan_task:
                 replan_task.cancel()
             aclose = getattr(stream, "aclose", None)
-            if stopped and aclose:
+            if (stopped or finished_early) and aclose:
                 try:
                     await aclose()
                 except Exception:
@@ -2148,6 +2155,16 @@ class Brain:
         if len(rect) != 4:
             return False
         return rect[2] * rect[3] < self.cfg.replan_min_area * f.width * f.height
+
+    def _settle_can_refuse(self) -> bool:
+        """_settle refuses a done only after a click or a Return (public #624).
+        After any other last action its wait cannot change the outcome."""
+        cmd = self._last_mutating_cmd
+        if cmd is None:
+            return self.cfg.verify_done
+        return cmd.verb in ("click", "double", "el_press") or (
+            cmd.verb == "press" and "return" in cmd.args.get("keys", [])
+        )
 
     async def _settle(self) -> bool:
         """Wait (bounded) until the screen shows a reaction to our last action.
@@ -2509,7 +2526,7 @@ class Brain:
             if self._done_summary is not None:
                 summary = self._done_summary
                 acted = self._last_mutating_cmd is not None
-                if (self.cfg.verify_done or acted) and await self._settle():
+                if (self.cfg.verify_done or acted) and self._settle_can_refuse() and await self._settle():
                     # The done turn's own action changed nothing on screen
                     # (public #624): that is not done, whatever the summary says.
                     self.print("done refused: the last action changed nothing on screen")

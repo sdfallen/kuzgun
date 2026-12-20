@@ -4,39 +4,46 @@ Windows 10 2004 (19041) ve üzeri x64, .NET Framework 4.8. Windows 11 x64 aynı 
 
 ## Kullanım
 
-1. Freefall-Windows-x64-Setup.exe ile kur. İlk açılışta üç tanıtım adımını geç.
-2. Ayarlarda **Bağlantıyı denetle** mevcut Codex CLI'nin güvenilirliğini ve ChatGPT oturumunun türünü denetler. Uygulama oturum dosyalarını okumaz. Codex'in ayrı kurulmuş ve ChatGPT hesabıyla oturum açmış olması gerekir. Varsayılan model hesap seçimini kullanır. Özel model alanına hesapta mevcut bir Codex model kimliği yazılabilir. Kullanılabilirlik servis yanıtıyla anlaşılır.
-3. Bir görev yaz veya Ayarlar'dan bas-konuşu aç. Mikrofon düğmesini ya da panelde yazan bas-konuş kısayolunu basılı tut, **Dinleniyor** yazısını bekle ve konuş. Uygulama sırayla Ctrl+Alt+Boşluk, Ctrl+Shift+Boşluk ve Ctrl+Alt+V kombinasyonlarını dener. Bırakınca düzenlenebilir metin gelir. Ses hiçbir zaman komut olarak otomatik gönderilmez. Yanıtlar ekrana yazılır.
-4. Modu ve paylaşılacak pencereyi seç. Enter veya seçili modun düğmesi paylaşım özetini açar. Dry-run ve Guide ekranlarında **Drive ile çalıştır…** mevcut metni koruyarak Drive'a geçirir. Hedef yoksa liste açılır. Örneğin Chrome açıkken listeden chrome satırını seç ve Drive ile çalıştır’a bas. Hedef seçimi tek başına görev başlatmaz. Drive listesindeki [Küçültülmüş] pencereler ancak onaydan sonra geri açılır. Görev sırasında yeniden küçültülürse giriş durur. Ana ekran seçimi, ekrandaki diğer pencereleri de paylaşır. Hesap, parola, bildirim ve özel bilgileri kapat. Tek pencere için listeyi yenile. Bir pencereyi seçmek piksel içeriğindeki hassas verileri sansürlemez.
-5. Dry-run yalnız planlanan adımları gösterir. Önizlemede modelin işi tamamladığını söyleyen metinler sonuç olarak gösterilmez. Drive ve Background yalnızca yürütücünün başarılı gönderimden sonra bildirdiği girdi adımlarını sayar. Sayı, hedef uygulamadaki sonucun kanıtı değildir. Guide anlatır ve ekranda işaretler. **Çevrimdışı örnek** sabit bir akıştır. Model çağrısı ve gerçek girdi yapmaz.
-6. Background ve Drive deneyseldir. Önce boş bir test penceresinde dene. Hedef seçimi, görev başına paylaşım izni, küçük harflerle `live` ve her girdi için ayrı izin gerekir. İşlemi 60 saniye içinde kabul etmezsen görev durur. Başka uygulamaya geçme, pencereyi taşıma veya küçültme. Modelin bitiş bildirimini hedef pencerede kontrol et.
-7. İki kez Esc (1 saniye içinde) veya tepsi menüsünden Durdur. Ctrl+Alt+F paneli açar ve gizler. Küçült düğmesi veya Alt+F4 tepsiye küçültür. Tam çıkış için tepsi menüsünü kullan.
+Freefall ekranın üstünde tek bir yazı hapı olarak durur. Ctrl+Alt+F hapı açar ve gizler. Hap sürüklenebilir; konumu hatırlanır.
+
+1. Soruyu veya görevi yaz, Enter'a bas. Shift+Enter yeni satır açar. Esc taslağı temizler; taslak boşken hapı gizler.
+2. Yazdığın soru hapın altındaki mini sohbette görünür, yanıt hemen altına yazılır. Yanıtlar seçilip kopyalanabilir.
+3. Görevler sorulmadan, onay beklenmeden ana ekranda gerçek fare ve klavye girdisiyle hemen uygulanır. Hap, görev sürerken çalıştığı adımı gösterir ve odağı alttaki pencereye bırakır. Tıklanan noktada mavi bir halka belirir.
+4. Durdurmak için hızlıca iki kez Esc, haptaki kare düğme veya tepsi menüsündeki Durdur.
+5. Mikrofon düğmesini ya da Ctrl+Alt+Boşluk'u basılı tut ve konuş (yerel Türkçe Vosk). Bırakınca metin hapa yazılır.
+6. Sağ tık menüsü: model (hesap varsayılanı, özel Codex model kimliği, çevrimdışı örnek), bas-konuş, bağlantı denetimi, sohbeti temizle, çıkış.
+
+Planlayıcı modeli sağ tık menüsünden seçilir. Varsayılan en hızlısı olan Claude Haiku 5.5'tir; Claude Sonnet 5.5 de kullanıcının kendi Claude Code CLI'ı (`claude`, Claude aboneliği) üzerinden çalışır. GPT-6.1 Terra ve özel modeller Codex CLI (ChatGPT planı) üzerinden gider. Bir sonraki turun CLI süreci önceden başlatılıp hazırda bekletilir; CLI, Claude Code oturumlarından arındırılmış bir ortamla ve oturum kaydı tutmadan çalışır.
+
+Enter'dan ilk fare/klavye eylemine ölçülen süre (boş test penceresine yazma, `bench_speed.py`): Claude Haiku 1,1–1,3 sn, Claude Sonnet 2,0–2,3 sn, GPT-6.1 Terra 2,7–4,2 sn. Antigravity (`agy`) denendi: akış girdisi görüntü kabul etmiyor ve ısınmış süreçte bile ilk kelime ~6,4 sn sürüyor, bu yüzden eklenmedi. Gemini CLI bireysel hesapları artık kabul etmiyor. Bağlantı kurulamazsa hapın altında **Tekrar dene** düğmeli bir bildirim çıkar.
+
+Tüm animasyonlar 60 FPS hedefli WPF zaman çizelgeleriyle çalışır ve yalnızca dönüşüm ile saydamlığı değiştirir. Smoke testi çalışma sırasında saniyedeki kare sayısını ölçer.
 
 ## Kaynak ve Windows karşılıkları
 
-MIT lisanslı 0.3.0 kaynak ağacı, Windows başlangıç noktası `12d26f1`. Tasarım referansı `assets/freefall-app-*.png`, tema ve damla geometrisi `app/Sources/FreefallClient/UI`. Swift ve AppKit ikilileri paketlenmez.
+MIT lisanslı 0.3.0 kaynak ağacı, Windows başlangıç noktası `12d26f1`. Etkileşim modeli: ekranın üstünde tek yazı hapı, altında bildirim ve mini sohbet. Swift ve AppKit ikilileri paketlenmez.
 
 | macOS kaynağı ve etkileşim | Windows uygulaması ve sınırları |
 | --- | --- |
-| FreefallApp/main, AppState, ViewState, PopoverView, Components, AppKit NSStatusItem, NSHostingController | Desktop.cs ve Panel.xaml, WPF açılır panel, NotifyIcon, görev durum satırı, ayarlar, boş durum, görev metni, mod seçimi, paylaşım, durdurma |
-| CommandBox, HistoryView, AppState+Report, AppNotesModel, Memory, DiagnosticReport | Son görevin seçilip kopyalanabilen oturum akışı ve temizleme. Kalıcı geçmiş, uygulama notu düzenleyicisi, tanı raporu dışa aktarımı ve çoklu görev kuyruğu yok |
-| OnboardingView, OnboardingArt, OnboardingStyle, OnboardingAgentStep, OnboardingVoiceStep, PermissionAdvance | Üç Türkçe sayfa, gökyüzü geçişi, model ve güvenlik açıklaması, tekrar açma. macOS izin sihirbazı yok |
-| SettingsView General, Safety, Privacy, Voice, Models, Shortcuts, About | Ayarlar ve görev başındaki kontroller. Model, mikrofon, damla, izleme, azaltılmış hareket, bağlantı ve izinler. Sabit kısayollar. Başlangıçta otomatik çalışma, kısayol kaydedici, sağlayıcı anahtarı yönetimi, ayrı Hakkında ve otomatik güncelleme yok |
+| FreefallApp/main, AppState, ViewState, PopoverView, Components, AppKit NSStatusItem, NSHostingController | Desktop.cs ve Composer.xaml: ekranın üstünde tek yazı hapı, çalışırken adım başlığı ve durdurma düğmesi, bildirim hapı, NotifyIcon |
+| CommandBox, HistoryView, AppState+Report, AppNotesModel, Memory, DiagnosticReport | Hapın altında mini sohbet: soru ve yanıt, seçilip kopyalanabilir, son dört satır sonraki isteğe bağlam olarak gider. Kalıcı geçmiş, uygulama notları ve tanı raporu yok |
+| OnboardingView, OnboardingArt, OnboardingStyle, OnboardingAgentStep, OnboardingVoiceStep, PermissionAdvance | Tanıtım ekranı yok; uygulama doğrudan hapla açılır |
+| SettingsView General, Safety, Privacy, Voice, Models, Shortcuts, About | Hapın sağ tık menüsü: model, bas-konuş, bağlantı denetimi. Sabit kısayollar. Başlangıçta otomatik çalışma, kısayol kaydedici ve otomatik güncelleme yok |
 | ChatGPTPlanOption, ModelChoice, FirstModel, AgentAccounts, KeychainDraft/Write | Mevcut ChatGPT/Codex ve çevrimdışı gösterim. Windows ACL kontrolü upstream sağlayıcıda. Keychain, başka bulut sağlayıcıları, yerel LLM kurulumu ve tarayıcıyla hesap açma akışı yok |
-| Theme, BuddyModel, BuddyViews, Flight, Companion, Overlay | Turuncu damla, açık panel, durum kartı, imleci takip, dinleme halkası, yay uçuşu ve az hareket. WPF saydam, tıklama geçiren pencere. macOS karanlık tema, ayrıntılı yay, iz ve ses genliğine bağlı animasyonlar kısmi |
+| Theme, BuddyModel, BuddyViews, Flight, Companion, Overlay | Koyu hap teması, odak halesi, gönderimde parlama, dönen gösterge, adım başlığında ışık bandı, ses dalgası, tıklama halkası. Hepsi 60 FPS hedefli WPF zaman çizelgeleri |
 | DrawLayer, DrawOverlay, DrawGeometry, Draw, Guide | Çizim bütçesi ve komut doğrulama motorda. WPF Canvas üzerinde nokta, kutu, daire, elips, vurgu, çizgi, ok, basamak, kart, etiket, metin, kalem ve silme. Erişilebilirlik öğesine sabitleme, manuel çizim düzenleyicisi ve pencere taşıma takibi yok. Görev bitince katman geçicidir |
-| ShareView, Displays, Capture, FrameGate, OwnWindows, SecureFieldMask, ScreenCaptureKit | Ana monitörde mevcut MSS, seçili pencere için Win32 PrintWindow ve GetDIBits. Ana ekran ile tek pencere arasından seçilir. Standart parola Edit alanı bulunan hedef reddedilir. Web alanları, özel çizilen ve GPU pencereleri, tüm parola maskeleme ve karma DPI garantili değil |
+| ShareView, Displays, Capture, FrameGate, OwnWindows, SecureFieldMask, ScreenCaptureKit | Ana monitörün tamamı MSS ile, saniyede 2 kare, uzun kenar 1280. Freefall'ın kendi pencereleri yakalamaya girmez. Karma DPI garantili değil |
 | BrainProcess, BrainConnection, ClientSession, protocol/freefall-protocol.v1.json, clients/core | Yerel görev başına tek Python süreci. Özel stdin/stdout JSON köprüsü aynı Brain, SafetyGate, Executor ve Capturer sınıflarına gider. WebSocket sunucusu açılmaz. Rust headless istemcisi ve protokol yetenekleri değişmez |
-| AX, Elements, KeyboardLayout, EventPoster, Executor, InputTap, InjectedInput | Drive, mevcut WindowsBackend ve işaretli SendInput kullanır. Tek HWND, PID, geometri, ön plan ve odak kontrolleri. Basılı tutma ve sürükleme kapalı. Background yalnız görünür, üstü kapatılmamış standart Button ve Edit denetimlerinde pencere mesajları kullanır. Önce Edit alanına tıklanır. UIA ağaçları, özel tarayıcı denetimleri ve uygulama açma desteklenmez |
-| Safety, ControlPermission, InputReadiness, ConfirmPill, SeenCommands | Açık tek işlem onayı, her isteğe özgü kimlik, varsayılan ret, otomatik kabul yok. Süre bitince ret. Gerçek girdide ek onay her zaman açık. Kullanıcı devraldığında durur. Ekran kaybı ve kanca hatası da durdurur |
+| AX, Elements, KeyboardLayout, EventPoster, Executor, InputTap, InjectedInput | Ana ekranın tamamında mevcut WindowsBackend ve işaretli SendInput. Tıklama, yazma, tuş, kaydırma, basılı tutma ve sürükleme açık. Hap, çizim katmanı ve tıklama halkası ekran yakalamasından hariç tutulur. UIA ağaçları ve uygulama açma desteklenmez |
+| Safety, ControlPermission, InputReadiness, ConfirmPill, SeenCommands | Onay sorulmaz; motorun her onay isteği anında kabul edilir. Paylaşılan güvenlik kapısındaki sabit ret listesi (ör. tehlikeli kabuk metni) bazı satırları yine reddeder; her satırı reddedilen görev "İlerleyemedi" bildirimiyle biter. Esc × 2, ekran kaybı ve kanca hatası durdurur |
 | Shortcuts, ShortcutRecorder, Speech, Audio, OnDeviceSpeech, SpeechModel | RegisterHotKey, bas-konuş, mevcut 16 kHz mono yakalama, yerel Vosk tr 0.3. Yanıt yalnız yazı. Arka planda sürekli dinleme ve sesli okuma yok |
 | UpdateController, UpdateCheck, UpdateInstall, packaging, clients/windows/packaging | Yerel Inno Setup EXE, kısayollar ve kaldırıcı. Mevcut Rust MSI yolu korunur. Bu kurucuda otomatik güncelleme veya mağaza imzası yok |
 
 ## Mimari ve kaynak bütçesi
 
-WPF + Win32 sistemdeki .NET Framework ile çalışır. Ayrı web tarayıcı motoru taşınmaz. SwiftUI, AppKit, CoreGraphics, CoreAudio, AVFoundation ve macOS Accessibility taşınabilir olmadığından sunum ve işletim sistemi bağları ayrılmıştır. Rust başsız çalıştırıcısı Drive'ı reddeder ve terminal odaklıdır. Bu kontrol korunur. Mevcut Windows Python motoru seçildiği için canlı izin ve oturum yönetimi yalnız yeni istemcinin özel kanalındadır. Mevcut CLI, Rust, Tk önizleme ve ACL yaması değişmez.
+WPF + Win32 sistemdeki .NET Framework ile çalışır. Ayrı web tarayıcı motoru taşınmaz. SwiftUI, AppKit, CoreGraphics, CoreAudio, AVFoundation ve macOS Accessibility taşınabilir olmadığından sunum ve işletim sistemi bağları ayrılmıştır. Rust başsız çalıştırıcısı Drive'ı reddeder ve terminal odaklıdır. Bu kontrol korunur. Mevcut Windows Python motoru seçildiği için oturum yönetimi yeni istemcinin özel kanalındadır. Codex ACL denetimi, profil klasörüne erişim verilmiş AppContainer kimliklerini (S-1-15-2-…) başka hesap saymaz.
 
-- Görev yokken model ve STT süreci yoktur. İsteğe bağlı imleç takibi yaklaşık 11 Hz'dir. Ekran üstü uçuş yalnız hareket sırasında yaklaşık 30 Hz. Görevde 2 kare/sn, uzun kenar 1280, değişim filtresi, beş karelik halka, dört planlayıcı turu, 120 saniyelik motor sınırı. Otomatik ikinci bulut karar modeli yok.
+- Görev yokken model ve STT süreci yoktur. Animasyonlar yalnız hareket sırasında çalışır ve 60 FPS hedefler. Görevde 2 kare/sn, uzun kenar 1280, değişim filtresi, beş karelik halka, en çok 40 planlayıcı turu ve 600 saniyelik motor sınırı. Otomatik ikinci bulut karar modeli yok.
 - Ana pencere başlangıç ölçümü bu makinede yaklaşık 76–77 MiB çalışma kümesi. Python, Codex ve ses modeli bu ölçüme dahil değildir. Vosk Türkçe dosyaları yaklaşık 56 MiB, çalışma zamanı DLL'leri yaklaşık 52 MiB. Kısa Türkçe CPU çözümlemesi için tercih edildi. Daha büyük Whisper veya Parakeet ailesi indirilmedi.
 - Ayarlar %LOCALAPPDATA%\FreefallDesktop altında saklanır. Görev metinleri ve ses kayıtları bu panel tarafından diske yazılmaz. OpenAI tarafındaki veri işleme ve ayrı Codex uygulamasının kendi kayıtları bu kapsamda değildir.
 - Bilgisayar kontrolü deneysel kalır. Pencere yakalama içeriğin doğruluğunu kanıtlamaz. Gelen görüntülerdeki talimatlar güvenilmez olabilir. Doğrulayamadığın bir işlemi reddet.
@@ -55,4 +62,4 @@ Push-Location $work
 Pop-Location
 ```
 
-Smoke yalnız test derlemesindedir. Arayüz testinin varsayılanı oturum durumunu sorgular ve yerel gösterimde gerçek ekran yakalar. Teste ayrılmış boş Edit sürecinin kimliği verilmedikçe gerçek modele görev göndermez. Canlı test ayrı bir masaüstü oturumunda, boş test penceresiyle yapılmalıdır. Testin onay kodu dağıtılan Freefall.exe içinde derlenmez. Kurucunun `/VerifyOnly=1` seçeneği ayrı bir `/DIR` ve `/VERYSILENT` ile kullanıldığında kısayolları ve kaldırma kaydını atlar.
+Smoke yalnız test derlemesindedir. Varsayılanı oturumu sorgular, çevrimdışı örnek modelle soruyu sohbete yazar ve yanıtını bekler, çalışma sırasında FPS ölçer. `Smoke.exe <pid> drive` boş Edit test penceresine gerçek modelle `FREEFALL_OK` yazdırır. Kurucunun `/VerifyOnly=1` seçeneği ayrı bir `/DIR` ve `/VERYSILENT` ile kullanıldığında kısayolları ve kaldırma kaydını atlar.

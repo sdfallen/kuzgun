@@ -1,13 +1,35 @@
-"""One request per child. Private inherited pipes, no server, shell or command-line task."""
+"""One request per child. Private inherited pipes, no server, shell or command-line task.
+
+Skydive model: one composer, the whole primary screen, no per-step questions.
+The model answers in the chat or acts directly with real input. Esc twice stops.
+"""
 import asyncio
 import json
 import os
 from pathlib import Path
 import re
-import secrets
 import sys
 import threading
 import time
+
+
+# Skydive runs on GPT-6.1 Terra. Low effort: a screen step needs a quick look, not a long think.
+DEFAULT_MODEL = "gpt-6.1-terra"
+EFFORT = "low"
+FPS = 5
+# Without this a quick model that closed an app could read the empty screen as
+# "the app is missing", open it again, then close it again (a close/open loop).
+STAY_DONE = ("When the screen already shows the request fulfilled (for example the app you were asked to "
+             "close is gone), reply done at once. Never undo a step you already took: do not reopen an app "
+             "you closed or close one you opened, unless the user asked for it. When one action finishes "
+             "the request (closing a window, pressing a button), write done in the same reply; Freefall "
+             "checks the screen changed before it ends.")
+
+
+def trace(line):
+    """The brain's own log, on stderr, only when FREEFALL_TRACE is set (benchmarks)."""
+    if os.environ.get("FREEFALL_TRACE"):
+        print(f"{time.perf_counter():.3f} {line}", file=sys.stderr, flush=True)
 
 
 def emit(event, **payload):
@@ -15,17 +37,14 @@ def emit(event, **payload):
 
 
 def validate(req):
-    task = req["text"].strip()
-    mode = req["mode"]
-    model = req["model"]
-    if not 0 < len(task) <= 4000 or mode not in ("dry", "guide", "background", "drive"):
-        raise ValueError("Görev veya mod geçersiz.")
-    if not re.fullmatch(r"[a-zA-Z0-9._-]{0,80}", model) or req.get("share") is not True:
-        raise ValueError("Model veya paylaşım izni geçersiz.")
-    if mode in ("drive", "background"):
-        if model == "demo" or req.get("live") != "live" or not req.get("hwnd") or not req.get("pid"):
-            raise PermissionError("Canlı işlem için hedef, ChatGPT ve açık onay gerekli.")
-    return task, mode, model
+    task = str(req.get("text", "")).strip()
+    model = str(req.get("model", ""))
+    if not 0 < len(task) <= 4000:
+        raise ValueError("Görev boş veya çok uzun.")
+    # A bare name is a Codex (ChatGPT plan) model; "claude-cli:<model>" uses the Claude Code CLI.
+    if not re.fullmatch(r"(?:(?:claude-cli|chatgpt):)?[a-zA-Z0-9._-]{0,80}", model):
+        raise ValueError("Model adı geçersiz.")
+    return task, model or DEFAULT_MODEL
 
 
 def account():
@@ -34,74 +53,85 @@ def account():
     return chatgpt.login_status(exe) if exe else "missing"
 
 
-def outcome(mode, result, sent, said):
-    """Framework completion describes a model turn, not a verified OS effect."""
-    if mode == "dry" and result.status in ("done", "asked", "unverified", "max_turns"):
-        return "preview", "Yalnızca önizleme. Fare veya klavye girdisi gönderilmedi."
-    if mode in ("drive", "background") and result.status in ("done", "unverified", "asked", "max_turns"):
-        if not sent:
-            return "no_input", "Hedefe girdi gönderilmedi. Modelin bildirdiği sonuç doğrulanmadı."
-        return ("reported" if result.status == "done" else result.status,
-                f"{sent} girdi adımı gönderildi. Sonucu hedef pencerede kontrol et.")
-    return result.status, result.error or result.summary or "\n".join(said)
+def outcome(result, said):
+    """The chat shows what the model said; a failure shows its reason."""
+    text = result.error or result.summary or "\n".join(said)
+    return result.status, text or ""
 
 
-class Channel:
-    def __init__(self, stop, ui_pid):
-        self.stop = stop
-        self.ui_pid = ui_pid
-        self.question = None
-        self.reply = None
-
-    def listen(self):
-        try:
-            while not self.stop.stopped:
-                line = sys.stdin.buffer.raw.readline(2048)
-                if not line:
-                    break
-                item = json.loads(line)
-                if item.get("op") == "stop":
-                    break
-                if self.question and item.get("id") == self.question and self.reply is None:
-                    self.reply = item.get("allow") is True
-        except (ValueError, OSError, AttributeError):
-            pass
-        self.stop.trigger("Kullanıcı durdurdu veya bağlantı kesildi.")
-
-    def takeover(self, kind, key, at):
-        from target import gui, pid
-        try:
-            if self.question and pid(gui.GetForegroundWindow()) == self.ui_pid:
-                return
-        except Exception:
-            pass
-        self.stop.trigger("Kullanıcı kontrolü devraldı.")
-
-    async def ask(self, cmd, verdict):
-        if self.stop.stopped:
-            return False
-        self.reply = None
-        self.question = secrets.token_hex(16)
-        try:
-            emit("confirm", id=self.question, text=cmd.as_written, reason=verdict.reason)
-            until = time.monotonic() + 60
-            while not self.stop.stopped and time.monotonic() < until:
-                if self.reply is not None:
-                    if not self.reply:
-                        break
-                    return True
-                await asyncio.sleep(.03)
-            self.stop.trigger("İşlem onaylanmadı.")
-            return False
-        finally:
-            self.question = None
+async def approve(cmd, verdict):
+    """Every confirmation is answered yes at once."""
+    return True
 
 
-async def run(req):
-    task, mode, model = validate(req)
-    from target import Background, Drive, Window
+def listen(stop):
+    try:
+        while not stop.stopped:
+            line = sys.stdin.buffer.raw.readline(2048)
+            if not line or json.loads(line).get("op") == "stop":
+                break
+    except (ValueError, OSError, AttributeError):
+        pass
+    stop.trigger("Durduruldu.")
+
+
+def pointer(events):
+    """Screen position of the last pointer event, for the click ripple."""
+    for e in reversed(events):
+        if e.kind in ("mouse_down", "mouse_up", "mouse_move", "scroll") and e.x is not None:
+            return dict(x=int(e.x), y=int(e.y), click=e.kind in ("mouse_down", "mouse_up"))
+    return None
+
+
+async def prepare(model):
+    """Everything a run needs before the task is known: imports, the model's
+    app-server (started and signed in) and the account check. The app keeps one
+    prepared engine waiting, so Enter goes straight to the first screen frame."""
+    from freefall.config import Config
+    from freefall.decide import get_decider
+    from freefall.providers import get_provider
+    from freefall.providers.fake import FakeProvider
+    # Import cost paid here, not after Enter: the planner prompt's language hint
+    # loads freefall.audio (and httpx with it), about half a second on first use.
+    import freefall.brain, freefall.act.executor, freefall.capture.capturer, freefall.audio  # noqa: F401
+    from freefall.brain.prompt import system_prompt
+    system_prompt("pixels", language="tr", platform="windows")
+    # One throwaway grab warms the capture path (GDI, PIL codecs): it stays in memory and is dropped.
+    from freefall.capture.backends import make_backend
+    from freefall.capture.capturer import Capturer
+    from freefall.capture.displays import pick_display
+    from freefall.capture.ring import FrameRing
+    from freefall.clock import SessionClock
+    await asyncio.to_thread(Capturer(make_backend(), pick_display(1), SessionClock(), FrameRing(1), fps=1).capture_once)
+    spec = model if ":" in model else "chatgpt:" + model
+    cfg = Config(data_dir=str(Path(os.environ["LOCALAPPDATA"]) / "FreefallDesktop" / "brain"),
+                 provider=spec, decider="local", app_notes=False)
+    decider = get_decider("local", cfg)
+    if model == "demo":
+        provider = FakeProvider(script=(
+            'say "Merhaba! Bu çevrimdışı örnek. Ekranı görüyorum ve hazırım."\n'
+            'box 70 64 195 76 "Örnek alan"\npoint 88 92 "Başlangıç"\n'
+            'done "Çevrimdışı örnek tamamlandı."\n'), delay_s=.035)
+    elif spec.startswith("claude-cli:"):
+        provider = get_provider(spec, cfg)
+        if not provider.exe:
+            raise RuntimeError("Claude Code CLI bulunamadı. Kurup `claude` ile oturum aç.")
+        await provider.warm()
+    else:
+        if await asyncio.to_thread(account) != "chatgpt":
+            raise RuntimeError("ChatGPT oturumu doğrulanamadı. Codex CLI'de ChatGPT ile oturum aç.")
+        provider = get_provider(cfg.provider, cfg)
+        provider.effort = EFFORT
+        await provider.warm()
+    return decider, provider
+
+
+async def run(req, prepared=None):
+    trace("run: request")
+    task, model = validate(req)
+    decider, provider = prepared or await prepare(model)
     from freefall.act.backend import make_input_backend
-    from freefall.act.executor import Executor, INPUT_VERBS, ExecResult
+    from freefall.act.executor import Executor, INPUT_VERBS
     from freefall.act.interrupt import UserInputMonitor
     from freefall.brain import Brain, BrainConfig
     from freefall.capture.backends import make_backend
@@ -110,99 +140,53 @@ async def run(req):
     from freefall.capture.ring import FrameRing
     from freefall.clock import SessionClock
     from freefall.commands import SHOW_VERBS
-    from freefall.config import Config
-    from freefall.decide import get_decider
-    from freefall.providers import get_provider, chatgpt
-    from freefall.providers.fake import FakeProvider
+    from freefall.providers import chatgpt
     from freefall.safety import KillSwitch, SafetyGate
-    from freefall.safety.gate import Verdict
-    live = mode in ("drive", "background")
+    trace("run: imports")
     clock, stop, ring = SessionClock(), KillSwitch(), FrameRing(5)
-    channel = Channel(stop, int(req["ui"]))
-    threading.Thread(target=channel.listen, daemon=True).start()
-    window = Window(req["hwnd"], req["pid"]) if req.get("hwnd") else None
-    display = window.geometry if window else pick_display(1)
-    if mode == "drive":
-        window.check(True)
-    backend = (Drive(window, stop) if mode == "drive" else
-               Background(window, stop) if live else make_input_backend(False))
-    cfg = Config(data_dir=str(Path(os.environ["LOCALAPPDATA"]) / "FreefallDesktop" / "brain"),
-                 provider="chatgpt:" + model, decider="local", app_notes=False)
-    decider = get_decider("local", cfg)
-    if model == "demo":
-        provider = FakeProvider(script=(
-            'say "Turuncu kutu örnek bir işaret. Tıklama ve yazma yapılmaz."\n'
-            'box 70 64 195 76 "Örnek alan"\narrow 295 172 240 144\npoint 88 92 "Başlangıç"\n'
-            'done "Çevrimdışı gösterim tamamlandı."\n'), delay_s=.035)
-    else:
-        provider = get_provider(cfg.provider, cfg)
-
-    class DesktopGate(SafetyGate):
-        def ordered_verdict(self, cmd, v):
-            v = super().ordered_verdict(cmd, v)
-            if live and cmd.verb in INPUT_VERBS - {"wait"} and v.action == "allow":
-                return Verdict("confirm", reason="Seçilen pencereye tek işlem")
-            return v
+    threading.Thread(target=listen, args=(stop,), daemon=True).start()
+    display = pick_display(1)
 
     class DesktopExecutor(Executor):
-        sent = 0
         async def execute(self, cmd, frame):
-            if live and cmd.verb in ("hold", "release", "drag"):
-                stop.trigger("Sürekli basma ve sürükleme kapalı.")
-                return ExecResult(cmd, error=stop.reason)
-            if mode == "dry":
-                if cmd.verb in INPUT_VERBS - {"wait"}:
-                    emit("step", text=cmd.as_written[:500])
-            elif live and cmd.verb in ("answer", "el_answer"):
-                pass  # a model's free-form answer isn't evidence of a dispatched command
-            elif cmd.verb in SHOW_VERBS and frame:
+            if cmd.verb in SHOW_VERBS and frame:
                 emit("draw", verb=cmd.verb, args=cmd.args, width=frame.width, height=frame.height,
                      x=display.x, y=display.y, w=display.width_pt, h=display.height_pt)
             elif cmd.verb == "say":
-                if mode == "guide" or not live:
-                    emit("answer", text=cmd.args["text"])
-            try:
-                result = await super().execute(cmd, frame)
-            except Exception as exc:
-                stop.trigger(str(exc))
-                raise
-            if live and result.error:
-                stop.trigger(result.error)
-            elif (live and result.injected and cmd.verb in INPUT_VERBS - {"wait"}
-                  and any(e.kind != "sleep" and not (mode == "background" and e.kind == "mouse_move")
-                          for e in result.events)):
-                self.sent += 1
-                emit("step", text=cmd.as_written[:500])
+                emit("answer", text=cmd.args["text"])
+            result = await super().execute(cmd, frame)
+            if result.injected and cmd.verb in INPUT_VERBS - {"wait"}:
+                emit("step", text=cmd.as_written[:500], at=pointer(result.events))
             return result
 
-    executor = DesktopExecutor(backend, clock, stop, live=live)
-    async def confirm(cmd, verdict):
-        if mode == "drive" and cmd.verb in ("press", "type"):
-            from target import keyboard_target
-            backend.focus = keyboard_target(window)
-        return await channel.ask(cmd, verdict)
-
-    gate = DesktopGate(decider, confirm=confirm, live=live, confirmations=True, fast_path=False)
+    trace("run: display+listen")
+    executor = DesktopExecutor(make_input_backend(True), clock, stop, live=True)
+    gate = SafetyGate(decider, confirm=approve, live=True, confirmations=False, platform="windows")
     brain = Brain(provider=provider, decider=decider, ring=ring, executor=executor, gate=gate,
-                  clock=clock, killswitch=stop, printer=lambda _: None,
-                  config=BrainConfig(max_turns=4, max_seconds=120, dry_run=not live,
-                                     guide=mode == "guide", background=mode == "background",
-                                     private_drive=mode == "drive", language="tr", platform="windows"))
-    capture = Capturer(window or make_backend(), display, clock, ring, fps=2, max_edge=1280,
+                  clock=clock, killswitch=stop, printer=trace,
+                  config=BrainConfig(max_turns=40, max_seconds=600, dry_run=False, verify_done=False,
+                                     stop_at_done=True,
+                                     language="tr", platform="windows"))
+    trace("run: executor+gate+brain")
+    brain.hints.append(STAY_DONE)
+    # A near-live feed: the brain sees an action's effect within a fifth of a second.
+    capture = Capturer(make_backend(), display, clock, ring, fps=FPS, max_edge=1280,
                        on_capture_lost=lambda: stop.trigger("Görüntü kaybedildi."))
-    monitor = UserInputMonitor(stop, on_user_input=channel.takeover if live else None).start()
+    trace("run: capturer")
+    monitor = UserInputMonitor(stop).start()
+    trace("run: monitor")
     executing = None
     try:
         if monitor.error:
             raise RuntimeError("Windows durdurma kancası kurulamadı.")
         executor.user_event_count = lambda: monitor.user_events
-        if model != "demo" and await asyncio.to_thread(account) != "chatgpt":
-            raise RuntimeError("ChatGPT oturumu doğrulanamadı. Ayarlardan kontrol edin.")
         if stop.stopped:
             raise RuntimeError(stop.reason)
         await asyncio.to_thread(capture.capture_once)
+        trace("run: capture_once")
         capture.start()
         emit("ready", width=int(display.width_pt), height=int(display.height_pt))
+        trace("run: ready")
         executing = asyncio.create_task(brain.run(task))
         while not executing.done():
             if monitor.error or not monitor._thread.is_alive():
@@ -214,9 +198,8 @@ async def run(req):
         if stop.stopped:
             emit("end", status="stopped", text=stop.reason)
         else:
-            result = executing.result()
-            status, text = outcome(mode, result, executor.sent, brain.said)
-            emit("end", status=status, text=text, sent=executor.sent, frames=capture.stats["kept"])
+            status, text = outcome(executing.result(), brain.said)
+            emit("end", status=status, text=text)
     finally:
         executor.release_all()
         capture.stop()
@@ -225,15 +208,28 @@ async def run(req):
             await asyncio.gather(executing, return_exceptions=True)
         brain.tasks.close()
         await chatgpt.close_all()
+        from freefall.providers import claude_cli
+        await claude_cli.close_all()
 
 
 def main():
     req = json.loads(sys.stdin.buffer.raw.readline(65536))
-    if req["op"] == "account":
+    if req["op"] == "warm":
+        # Prepare now, then wait for the task: the app keeps this process ready.
+        async def warm():
+            model = validate(dict(text="-", model=req.get("model", "")))[1]
+            prepared = await prepare(model)
+            emit("warm")
+            line = await asyncio.to_thread(sys.stdin.buffer.raw.readline, 65536)
+            task = json.loads(line) if line.strip() else {}
+            if task.get("op") == "run" and validate(task)[1] == model:
+                await run(task, prepared)
+        asyncio.run(warm())
+    elif req["op"] == "account":
         emit("account", status=account())
     elif req["op"] == "mic":
-        from speech import listen
-        listen(emit)
+        from speech import listen as hear
+        hear(emit)
     elif req["op"] == "run":
         asyncio.run(run(req))
     else:

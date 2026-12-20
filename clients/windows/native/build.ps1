@@ -11,12 +11,16 @@ if ($Runtime) {
         Invoke-WebRequest "https://alphacephei.com/vosk/models/vosk-model-small-tr-0.3.zip" -OutFile "$cache\tr.zip"
     }
     if (!(Test-Path "$cache\vosk-0.3.45-py3-none-win_amd64.whl")) {
-        & $py -m pip download vosk==0.3.45 --no-deps --only-binary=:all: -d $cache
+        # pip writes notices to stderr; under Stop, PowerShell 5.1 would treat them as a failure.
+        $ErrorActionPreference="Continue"
+        & $py -m pip download vosk==0.3.45 --no-deps --only-binary=:all: -d $cache 2>$null
+        $ErrorActionPreference="Stop"
+        if($LASTEXITCODE){throw "pip download failed"}
     }
     & $py "$PSScriptRoot\package.py" $Repo $stage $cache
     if($LASTEXITCODE){throw "Runtime failed"}
 }
-foreach ($name in "bridge.py","target.py","speech.py") {
+foreach ($name in "bridge.py","speech.py") {
     Copy-Item -LiteralPath "$PSScriptRoot\$name" -Destination "$stage\engine\$name"
 }
 $fw="$env:windir\Microsoft.NET\Framework64\v4.0.30319"
@@ -25,10 +29,10 @@ $refs=$ref | ForEach-Object {"/r:$fw\$_.dll"}
 $sdk=(dotnet --version).Trim()
 $compiler="$env:ProgramFiles\dotnet\sdk\$sdk\Roslyn\bincore\csc.dll"
 $sources=Get-ChildItem -Path "$PSScriptRoot\*.cs" | ForEach-Object FullName
-& dotnet $compiler /nologo /nostdlib /target:winexe /platform:x64 /optimize+ /utf8output $refs $sources "/win32icon:$PSScriptRoot\Freefall.ico" "/resource:$PSScriptRoot\Panel.xaml,Panel.xaml" "/out:$stage\Freefall.exe"
+& dotnet $compiler /nologo /nostdlib /target:winexe /platform:x64 /optimize+ /utf8output $refs $sources "/win32icon:$PSScriptRoot\Freefall.ico" "/resource:$PSScriptRoot\Composer.xaml,Composer.xaml" "/out:$stage\Freefall.exe"
 if($LASTEXITCODE){throw "Build failed"}
 if ($Smoke) {
-    & dotnet $compiler /nologo /nostdlib /target:exe /main:Smoke /platform:x64 /optimize+ /utf8output $refs $sources "$PSScriptRoot\tests\Smoke.cs" "/win32icon:$PSScriptRoot\Freefall.ico" "/resource:$PSScriptRoot\Panel.xaml,Panel.xaml" "/out:$Work\Smoke.exe"
+    & dotnet $compiler /nologo /nostdlib /target:exe /main:Smoke /platform:x64 /optimize+ /utf8output $refs $sources "$PSScriptRoot\tests\Smoke.cs" "/win32icon:$PSScriptRoot\Freefall.ico" "/resource:$PSScriptRoot\Composer.xaml,Composer.xaml" "/out:$Work\Smoke.exe"
     if($LASTEXITCODE){throw "Smoke build failed"}
 }
 if ($Installer) {

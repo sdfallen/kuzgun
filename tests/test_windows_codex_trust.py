@@ -27,6 +27,11 @@ class Policy(unittest.TestCase):
                                    for s in wt.TRUSTED_SYSTEM | {USER}]))
         self.assertTrue(self.good([wt.Ace(0, 0, READ, EVERYONE)]))
 
+    def test_app_container_grant_is_not_another_account(self):
+        container = "S-1-15-2-3557520199-3666692283-3112367039-3524159787-2791857073-3163583606-3692855932"
+        self.assertTrue(self.good([wt.Ace(0, 0, wt.GENERIC_ALL, container), wt.Ace(0, 0, wt.GENERIC_ALL, USER)]))
+        self.assertFalse(self.good([wt.Ace(0, 0, wt.GENERIC_ALL, "S-1-15-3-1024-1")]))
+
     def test_owner_rights_only_for_verified_owner(self):
         ace = wt.Ace(0, 0, wt.GENERIC_ALL, "S-1-3-4")
         self.assertTrue(self.good([ace]))

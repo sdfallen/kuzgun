@@ -78,7 +78,10 @@ def acl_is_trusted(owner: str, aces: list[Ace] | None, user_sid: str, *, strict:
             continue
         if ace.kind != ALLOW_ACE or not ace.sid:
             return False
-        if ace.sid not in trusted and ace.mask & dangerous:
+        # An AppContainer package SID (S-1-15-2-...) names a sandbox this user
+        # runs; installers such as the ChatGPT app's sandbox grant one access
+        # to the profile. It is not another account.
+        if ace.sid not in trusted and not ace.sid.startswith("S-1-15-2-") and ace.mask & dangerous:
             return False
     return True
 

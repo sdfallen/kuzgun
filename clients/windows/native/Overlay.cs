@@ -8,7 +8,6 @@ using System.Windows.Shapes;
 using System.Windows.Threading;
 using System.Linq;
 using System.Collections;
-using System.Runtime.InteropServices;
 using Map = System.Collections.Generic.Dictionary<string,object>;
 
 static class Data {
@@ -18,118 +17,204 @@ static class Data {
         d.TryGetValue(k,out object v) ? Convert.ToDouble(v) : fallback;
     internal static SolidColorBrush Ink(string color) {
         try {return new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));}
-        catch {return new SolidColorBrush(Color.FromRgb(255,98,51));}
+        catch {return new SolidColorBrush(Color.FromRgb(98,183,255));}
     }
     internal static DispatcherTimer Later(int ms, Action action) {
         var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(ms)};
         timer.Tick+=(s,e)=>{timer.Stop(); action();}; timer.Start(); return timer;
     }
+    /// Click-through, never focused, never part of a screen capture.
+    internal static void Glass(Window w){
+        w.AllowsTransparency=true; w.WindowStyle=WindowStyle.None; w.Background=Brushes.Transparent;
+        w.ResizeMode=ResizeMode.NoResize; w.ShowInTaskbar=false; w.Topmost=true; w.ShowActivated=false;
+        w.IsHitTestVisible=false; w.Focusable=false;
+        w.SourceInitialized+=(s,e)=>{
+            var h=new WindowInteropHelper(w).Handle;
+            Desktop.SetWindowLong(h,-20,Desktop.GetWindowLong(h,-20)|0x080000a0); // NOACTIVATE|TOOLWINDOW|TRANSPARENT
+            Desktop.SetWindowDisplayAffinity(h,0x11);
+        };
+    }
 }
 
-class Overlay : Window {
-    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h,int n);
-    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h,int n,int value);
-    [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr h,uint flags);
-    readonly Canvas layer=new Canvas(), marks=new Canvas();
-    readonly Grid drop=new Grid{Width=40,Height=40};
-    readonly Border bubble=new Border{Background=Data.Ink("#F31D1F26"),CornerRadius=new CornerRadius(13),
-        Padding=new Thickness(13,8,13,8),MaxWidth=380,MaxHeight=182};
-    readonly TextBlock words=new TextBlock{Foreground=Brushes.White,FontSize=14,FontWeight=FontWeights.SemiBold,
-        TextWrapping=TextWrapping.Wrap,TextTrimming=TextTrimming.CharacterEllipsis};
-    readonly Path body=new Path{Data=Geometry.Parse("M5,5 L28,11 A13,13 0 1 1 11,28 Z"),
-        Stroke=Brushes.White, StrokeThickness=2.4};
-    readonly TextBlock symbol=new TextBlock{Margin=new Thickness(14,10,0,0),Foreground=Brushes.White,FontSize=17,FontWeight=FontWeights.Bold};
-    readonly Ellipse pulse=new Ellipse{Stroke=Data.Ink("#FF895B"),StrokeThickness=3,RenderTransformOrigin=new Point(.5,.5)};
-    readonly ScaleTransform scale=new ScaleTransform();
-    DispatcherTimer expiry,flight;
-    readonly DispatcherTimer idle=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(90)};
-    bool resting;
-    public void Rest(bool enabled){
-        if(!enabled||!Character){
-            idle.Stop();
-            if(resting){resting=false;Hide();}
-            return;
-        }
-        if(IsVisible||Reduce)return;
-        resting=true;
-        Message("");
-        resting=true;
-        idle.Start();
+/// Where the agent just clicked: a ring that blooms and fades, in a window of its own.
+class Ripple : Window {
+    const double Size=72;
+    readonly Ellipse ring=new Ellipse{Width=Size,Height=Size,Stroke=Data.Ink("#62B7FF"),StrokeThickness=2.5,RenderTransformOrigin=new Point(.5,.5)};
+    readonly Ellipse dot=new Ellipse{Width=12,Height=12,Fill=Data.Ink("#E6A9D4FF"),RenderTransformOrigin=new Point(.5,.5),
+        HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+    readonly ScaleTransform grow=new ScaleTransform(), press=new ScaleTransform();
+    public Ripple(){
+        Data.Glass(this); Width=Height=Size;
+        ring.RenderTransform=grow; dot.RenderTransform=press;
+        var g=new Grid(); g.Children.Add(ring); g.Children.Add(dot); Content=g;
     }
-    public bool Reduce, Character=true;
-    double dx=160,dy=160,sx=1,sy=1;
+    public void Play(double x,double y,bool click){
+        Left=x-Size/2; Top=y-Size/2;
+        if(!IsVisible) Show();
+        var ease=new CubicEase{EasingMode=EasingMode.EaseOut};
+        var bloom=new DoubleAnimation(.25,click?1:.6,TimeSpan.FromMilliseconds(460)){EasingFunction=ease};
+        grow.BeginAnimation(ScaleTransform.ScaleXProperty,bloom);
+        grow.BeginAnimation(ScaleTransform.ScaleYProperty,bloom);
+        ring.BeginAnimation(OpacityProperty,new DoubleAnimation(.95,0,TimeSpan.FromMilliseconds(520)){EasingFunction=ease});
+        var tap=new DoubleAnimation(1,.55,TimeSpan.FromMilliseconds(110)){AutoReverse=true};
+        press.BeginAnimation(ScaleTransform.ScaleXProperty,tap);
+        press.BeginAnimation(ScaleTransform.ScaleYProperty,tap);
+        dot.BeginAnimation(OpacityProperty,new DoubleAnimation(1,0,TimeSpan.FromMilliseconds(600)){BeginTime=TimeSpan.FromMilliseconds(120)});
+    }
+}
+
+/// The agent's own pointer: a small black dart that glides to each action at the display's frame rate.
+class AgentCursor : Window {
+    const double Size=40, HotX=4, HotY=3;
+    readonly RotateTransform tilt=new RotateTransform(0,HotX,HotY);
+    readonly ScaleTransform press=new ScaleTransform(1,1,HotX,HotY);
+    readonly System.Diagnostics.Stopwatch clock=new System.Diagnostics.Stopwatch();
+    Point from,to,at;
+    double duration;
+    bool moving;
+    Action arrived;
+    public Point At=>at;
+    public AgentCursor(){
+        Data.Glass(this); Width=Height=Size;
+        var dart=new Path{
+            Data=Geometry.Parse("M4,3 L24,12.6 C25.4,13.3 25.2,14.6 23.8,15 L15.4,17.2 L11.3,25.3 C10.6,26.7 9.3,26.5 9,25 Z"),
+            Fill=Data.Ink("#141416"),Stroke=Data.Ink("#F2FFFFFF"),StrokeThickness=1.3,StrokeLineJoin=PenLineJoin.Round,
+            Effect=new System.Windows.Media.Effects.DropShadowEffect{BlurRadius=7,ShadowDepth=1.5,Direction=300,Opacity=.45}};
+        var group=new TransformGroup();group.Children.Add(press);group.Children.Add(tilt);
+        dart.RenderTransform=group;
+        var canvas=new Canvas();canvas.Children.Add(dart);Content=canvas;
+    }
+    void Place(Point p){ at=p; Left=p.X-HotX; Top=p.Y-HotY; }
+    public void Appear(Point p){
+        moving=false; Place(p);
+        if(!IsVisible) Show();
+        var spring=new BackEase{EasingMode=EasingMode.EaseOut,Amplitude=.5};
+        press.BeginAnimation(ScaleTransform.ScaleXProperty,new DoubleAnimation(.2,1,TimeSpan.FromMilliseconds(320)){EasingFunction=spring});
+        press.BeginAnimation(ScaleTransform.ScaleYProperty,new DoubleAnimation(.2,1,TimeSpan.FromMilliseconds(320)){EasingFunction=spring});
+        BeginAnimation(OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(160)));
+    }
+    /// Glide to p (DIP). Quick for short hops, never longer than 0.36 s.
+    public void Glide(Point p,Action done=null){
+        if(!IsVisible){Appear(p);done?.Invoke();return;}
+        from=at; to=p; arrived=done;
+        double d=(to-from).Length;
+        duration=Math.Max(.11,Math.Min(.36,d/2400));
+        clock.Restart();
+        if(!moving){moving=true;CompositionTarget.Rendering+=Frame;}
+    }
+    void Frame(object s,EventArgs e){
+        double t=Math.Min(1,clock.Elapsed.TotalSeconds/duration);
+        double k=1-Math.Pow(1-t,3); // ease out
+        Place(new Point(from.X+(to.X-from.X)*k,from.Y+(to.Y-from.Y)*k));
+        tilt.Angle=Math.Max(-14,Math.Min(14,(to.X-from.X)*.03))*Math.Sin(Math.PI*t);
+        if(t<1)return;
+        CompositionTarget.Rendering-=Frame; moving=false; tilt.Angle=0;
+        var done=arrived; arrived=null; done?.Invoke();
+    }
+    public void Tap(){
+        var dip=new DoubleAnimation(1,.8,TimeSpan.FromMilliseconds(70)){AutoReverse=true,EasingFunction=new QuadraticEase()};
+        press.BeginAnimation(ScaleTransform.ScaleXProperty,dip);
+        press.BeginAnimation(ScaleTransform.ScaleYProperty,dip);
+    }
+    public void Leave(Point dock){
+        if(!IsVisible)return;
+        Glide(dock,()=>{
+            var fade=new DoubleAnimation(0,TimeSpan.FromMilliseconds(180));
+            fade.Completed+=(s,e)=>{if(Opacity==0)Hide();};
+            BeginAnimation(OpacityProperty,fade);
+        });
+    }
+}
+
+/// What the agent says, on the screen: a black pill with white text that types itself out.
+/// With no agent cursor in view a small black dot rides at its right, as Skydive draws it.
+class Caption : Window {
+    readonly TextBlock words=new TextBlock{Foreground=Brushes.White,FontSize=15,FontWeight=FontWeights.SemiBold,
+        FontFamily=new FontFamily("Segoe UI Variable Text, Segoe UI"),TextWrapping=TextWrapping.Wrap,MaxWidth=420};
+    readonly Border pill=new Border{Background=Data.Ink("#F2111113"),CornerRadius=new CornerRadius(17),
+        Padding=new Thickness(14,6,14,7),MinHeight=34,VerticalAlignment=VerticalAlignment.Center,
+        Effect=new System.Windows.Media.Effects.DropShadowEffect{BlurRadius=12,ShadowDepth=2,Direction=270,Opacity=.35}};
+    readonly Ellipse dot=new Ellipse{Width=12,Height=12,Fill=Data.Ink("#111113"),Margin=new Thickness(9,0,0,0),VerticalAlignment=VerticalAlignment.Center};
+    readonly ScaleTransform pop=new ScaleTransform();
+    readonly System.Diagnostics.Stopwatch clock=new System.Diagnostics.Stopwatch();
+    DispatcherTimer expiry;
+    string full="";
+    int shown;
+    Point anchor;
+    bool leftOf, typing;
+    public Caption(){
+        Data.Glass(this); SizeToContent=SizeToContent.WidthAndHeight;
+        pill.Child=words;
+        var row=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(14)};
+        row.Children.Add(pill); row.Children.Add(dot);
+        pill.RenderTransformOrigin=new Point(1,.5); pill.RenderTransform=pop;
+        Content=row;
+        SizeChanged+=(s,e)=>Position();
+    }
+    /// near: the agent cursor (the pill sits to its left), or a point under the composer (centred, with the dot).
+    public void Say(string text,Point near,bool besideCursor){
+        expiry?.Stop();
+        full=text.Trim(); shown=0; anchor=near; leftOf=besideCursor;
+        dot.Visibility=besideCursor?Visibility.Collapsed:Visibility.Visible;
+        words.Text="";
+        BeginAnimation(OpacityProperty,null); Opacity=1;
+        if(!IsVisible) Show();
+        var spring=new BackEase{EasingMode=EasingMode.EaseOut,Amplitude=.4};
+        pop.BeginAnimation(ScaleTransform.ScaleXProperty,new DoubleAnimation(.86,1,TimeSpan.FromMilliseconds(260)){EasingFunction=spring});
+        pop.BeginAnimation(ScaleTransform.ScaleYProperty,new DoubleAnimation(.86,1,TimeSpan.FromMilliseconds(260)){EasingFunction=spring});
+        pill.BeginAnimation(OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(140)));
+        clock.Restart();
+        if(!typing){typing=true;CompositionTarget.Rendering+=Type;}
+        expiry=Data.Later((int)Math.Min(16000,4000+70*full.Length),Fade);
+    }
+    // About 70 characters a second, one step per display frame.
+    void Type(object s,EventArgs e){
+        int target=Math.Min(full.Length,(int)(clock.Elapsed.TotalSeconds*70)+1);
+        if(target!=shown){shown=target;words.Text=full.Substring(0,shown);}
+        if(shown<full.Length)return;
+        CompositionTarget.Rendering-=Type; typing=false;
+    }
+    void Position(){
+        var area=SystemParameters.WorkArea;
+        double w=ActualWidth,h=ActualHeight;
+        double x=leftOf?anchor.X-w+6:anchor.X-w/2, y=leftOf?anchor.Y-h/2+8:anchor.Y;
+        Left=Math.Max(area.Left,Math.Min(x,area.Right-w));
+        Top=Math.Max(area.Top,Math.Min(y,area.Bottom-h));
+    }
+    public void Fade(){
+        expiry?.Stop();
+        if(!IsVisible)return;
+        var fade=new DoubleAnimation(0,TimeSpan.FromMilliseconds(260));
+        fade.Completed+=(s,e)=>{if(Opacity==0)Hide();};
+        BeginAnimation(OpacityProperty,fade);
+    }
+}
+
+/// Marks the model draws on the screen (point, box, arrow, step, ink, text).
+class Overlay : Window {
+    readonly Canvas marks=new Canvas();
+    readonly Ripple ripple=new Ripple();
+    public readonly AgentCursor Cursor=new AgentCursor();
+    public readonly Caption Caption=new Caption();
+    double sx=1,sy=1;
     public Overlay() {
-        AllowsTransparency=true; WindowStyle=WindowStyle.None; Background=Brushes.Transparent;
-        ResizeMode=ResizeMode.NoResize; ShowInTaskbar=false; Topmost=true; ShowActivated=false;
+        Data.Glass(this);
         Left=SystemParameters.VirtualScreenLeft; Top=SystemParameters.VirtualScreenTop;
         Width=SystemParameters.VirtualScreenWidth; Height=SystemParameters.VirtualScreenHeight;
-        IsHitTestVisible=false; Focusable=false;
-        SourceInitialized+=(s,e)=>{
-            var h=new WindowInteropHelper(this).Handle;
-            SetWindowLong(h,-20,GetWindowLong(h,-20)|0x080000a0);
-            SetWindowDisplayAffinity(h,0x11);
-            var matrix=PresentationSource.FromVisual(this).CompositionTarget.TransformFromDevice;
-            sx=matrix.M11;sy=matrix.M22;
-        };
-        idle.Tick+=(s,e)=>{
-            var p=System.Windows.Forms.Cursor.Position;
-            double x=p.X*sx-Left+24,y=p.Y*sy-Top+20;
-            if(x>Width-45)x-=85;
-            if(y>Height-45)y-=85;
-            if(Math.Abs(dx-x)+Math.Abs(dy-y)>1)Position(x,y);
-        };
-        Content=layer; layer.Children.Add(marks); layer.Children.Add(drop);
-        layer.Children.Add(bubble); bubble.Child=words; pulse.RenderTransform=scale;
-        drop.Children.Add(pulse); drop.Children.Add(body);
-        var shine=new Ellipse{Fill=Data.Ink("#70FFFFFF"),Width=11,Height=7,
-            Margin=new Thickness(0,0,5,4),RenderTransform=new RotateTransform(-45,5,3)};
-        drop.Children.Add(shine); drop.Children.Add(symbol);
-        dx=SystemParameters.PrimaryScreenWidth-135-Left;dy=70-Top;
+        Content=marks;
+        var dpi=VisualTreeHelper.GetDpi(this);
+        sx=1/dpi.DpiScaleX;sy=1/dpi.DpiScaleY;
     }
-    public void Clear(){
-        resting=false;idle.Stop();
-        flight?.Stop();expiry?.Stop();marks.Children.Clear();Hide();
-        scale.BeginAnimation(ScaleTransform.ScaleXProperty,null);
-        scale.BeginAnimation(ScaleTransform.ScaleYProperty,null);
+    public void Clear(){ marks.Children.Clear(); Hide(); Caption.Fade(); }
+    /// x and y are physical screen pixels, as the engine posts them.
+    public void Aim(double x,double y,bool click){
+        var p=new Point(x*sx,y*sy);
+        Cursor.Glide(p,()=>{ if(click){Cursor.Tap();ripple.Play(p.X,p.Y,true);} });
     }
-    public void Message(string text,string state="",int duration=0){
-        resting=false;idle.Stop();expiry?.Stop();
-        if(!IsVisible) Show();
-        var color=state=="error"?"#E3365A":state=="pause"?"#F2A600":"#FF6233";
-        var brush=new LinearGradientBrush(Data.Ink(state==""||state=="listen"?"#FF9C73":color).Color,Data.Ink(color).Color,50);
-        body.Fill=brush;
-        symbol.Text=state=="done"?"✓":state=="error"?"!":state=="pause"?"Ⅱ":"";
-        drop.Visibility=Character?Visibility.Visible:Visibility.Hidden;
-        pulse.Visibility=state=="listen"?Visibility.Visible:Visibility.Hidden;
-        var anim=new DoubleAnimation(.9,1.34,TimeSpan.FromSeconds(.75)){AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever};
-        scale.BeginAnimation(ScaleTransform.ScaleXProperty,state=="listen"&&!Reduce?anim:null);
-        scale.BeginAnimation(ScaleTransform.ScaleYProperty,state=="listen"&&!Reduce?anim:null);
-        words.Text=text;
-        bubble.Visibility=text.Length>0?Visibility.Visible:Visibility.Hidden;
-        bubble.Measure(new Size(380,182));
-        Position(dx,dy);
-        if(duration>0) expiry=Data.Later(duration,Clear);
-    }
-    void Position(double x,double y) {
-        dx=x; dy=y;
-        Canvas.SetLeft(drop,x-5);Canvas.SetTop(drop,y-5);
-        var size=bubble.DesiredSize;
-        Canvas.SetLeft(bubble,Math.Max(4,Math.Min(Width-size.Width-5,x+14-size.Width/2)));
-        Canvas.SetTop(bubble,Math.Max(4,y+90+size.Height<Height?y+(marks.Children.Count>0?90:44):y-size.Height-15));
-    }
-    void Fly(double x,double y) {
-        flight?.Stop();
-        if(Reduce||!Character){Position(x,y);return;}
-        double u=dx,v=dy,d=Math.Sqrt((x-u)*(x-u)+(y-v)*(y-v)),duration=Math.Max(.55,Math.Min(d/900,1.2));
-        var watch=System.Diagnostics.Stopwatch.StartNew();
-        flight=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(33)};
-        flight.Tick+=(s,e)=>{
-            double t=Math.Min(1,watch.Elapsed.TotalSeconds/duration);
-            double a=t*t*(3-2*t);
-            Position(u+(x-u)*a,Math.Max(6,v+(y-v)*a-4*a*(1-a)*Math.Min(.22*d,110)));
-            if(t>=1) flight.Stop();
-        };
-        flight.Start();
+    /// Where the agent's words go: beside its cursor, or centred below the composer.
+    public void Say(string text,Point below){
+        if(Cursor.IsVisible&&Cursor.Opacity>0) Caption.Say(text,Cursor.At,true);
+        else Caption.Say(text,below,false);
     }
     public void Draw(Map msg) {
         if(!IsVisible) Show();
@@ -146,17 +231,23 @@ class Overlay : Window {
                 if(VisualTreeHelper.GetDescendantBounds(old).IntersectsWith(new Rect(x,y,w,h))) marks.Children.Remove(old);
             return;
         }
-        if(verb=="answer"&&!args.ContainsKey("x")){Message(label);return;}
+        if(verb=="answer") return;
         var group=new Canvas{Tag=id};
         marks.Children.Add(group);
-        string hex=args.S("color","#FF6233");
+        string hex=args.S("color","#62B7FF");
         if(hex.StartsWith("#")&&hex.Length==9)hex="#"+hex.Substring(7)+hex.Substring(1,6);
         var ink=Data.Ink(hex);
         double pen=Math.Min(18,Math.Max(2,args.N("width",3)));
         void add(FrameworkElement item,double left,double top) {
             Canvas.SetLeft(item,left);Canvas.SetTop(item,top);group.Children.Add(item);
         }
-        if(verb=="box"||verb=="highlight"||verb=="circle"||verb=="ellipse") {
+        if(verb=="text"){
+            // Plain words anywhere on the screen, in the same halo as the agent's captions.
+            add(new TextBlock{Text=label,Foreground=Brushes.White,FontSize=16,FontWeight=FontWeights.SemiBold,
+                TextWrapping=TextWrapping.Wrap,MaxWidth=480,
+                Effect=new System.Windows.Media.Effects.DropShadowEffect{BlurRadius=9,ShadowDepth=0,Color=Colors.Black,Opacity=.9}},x,y);
+            label="";
+        } else if(verb=="box"||verb=="highlight"||verb=="circle"||verb=="ellipse") {
             if(verb=="circle"){w=2*fx*args.N("r");h=2*fy*args.N("r");x-=w/2;y-=h/2;}
             Shape box=verb=="circle"||verb=="ellipse"?(Shape)new Ellipse():new Rectangle{RadiusX=9,RadiusY=9};
             box.Width=w;box.Height=h;box.Stroke=ink;box.StrokeThickness=pen;
@@ -164,10 +255,9 @@ class Overlay : Window {
             add(box,x,y);
         } else if(verb=="line"||verb=="arrow"){
             double tx=ox+args.N("x2")*fx,ty=oy+args.N("y2")*fy,b=Math.Atan2(ty-y,tx-x);
-            add(new Line{X1=x,Y1=y,X2=tx,Y2=ty,Stroke=ink,StrokeThickness=pen},0,0);
+            add(new Line{X1=x,Y1=y,X2=tx,Y2=ty,Stroke=ink,StrokeThickness=pen,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round},0,0);
             if(verb=="arrow") foreach(double da in new[]{-.52,.52})
-                add(new Line{X1=tx,Y1=ty,X2=tx-15*Math.Cos(b+da),Y2=ty-15*Math.Sin(b+da),Stroke=ink,StrokeThickness=pen},0,0);
-            Fly(tx,ty);
+                add(new Line{X1=tx,Y1=ty,X2=tx-15*Math.Cos(b+da),Y2=ty-15*Math.Sin(b+da),Stroke=ink,StrokeThickness=pen,StrokeEndLineCap=PenLineCap.Round},0,0);
         } else if(verb=="stroke"||verb=="marker"||verb=="pen"){
             var path=new Polyline{Stroke=ink,StrokeThickness=verb=="marker"?16:pen,Opacity=verb=="marker"?.45:1,StrokeLineJoin=PenLineJoin.Round};
             bool absolute=verb=="stroke";
@@ -177,15 +267,30 @@ class Overlay : Window {
                 path.Points.Add(new Point(x,y));
             }
             add(path,0,0);
-        } else Fly(x,y);
+        } else {
+            var dot=new Ellipse{Width=16,Height=16,Fill=ink,Stroke=Brushes.White,StrokeThickness=2,RenderTransformOrigin=new Point(.5,.5)};
+            var pop=new ScaleTransform();dot.RenderTransform=pop;
+            add(dot,x-8,y-8);
+            var spring=new BackEase{EasingMode=EasingMode.EaseOut,Amplitude=.6};
+            pop.BeginAnimation(ScaleTransform.ScaleXProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(320)){EasingFunction=spring});
+            pop.BeginAnimation(ScaleTransform.ScaleYProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(320)){EasingFunction=spring});
+            ripple.Play(x+Left,y+Top,false);
+        }
         if(verb=="step") label=args.S("n")+"  "+label;
         if(label!=""){
-            var card=new Border{Background=verb=="step"?ink:Data.Ink("#F51D1F26"),CornerRadius=new CornerRadius(9),
-                Padding=new Thickness(10,6,10,6),MaxWidth=325,Child=new TextBlock{Text=label,FontSize=14,Foreground=Brushes.White,TextWrapping=TextWrapping.Wrap}};
+            var card=new Border{Background=verb=="step"?ink:Data.Ink("#F5212226"),CornerRadius=new CornerRadius(10),
+                BorderBrush=Data.Ink("#3AFFFFFF"),BorderThickness=new Thickness(1),
+                Padding=new Thickness(10,6,10,6),MaxWidth=325,Child=new TextBlock{Text=label,FontSize=13,Foreground=Brushes.White,TextWrapping=TextWrapping.Wrap}};
             card.Measure(new Size(325,Height));
-            add(card,Math.Max(3,Math.Min(x,Width-card.DesiredSize.Width-3)),Math.Max(3,y-card.DesiredSize.Height-5));
+            add(card,Math.Max(3,Math.Min(x+12,Width-card.DesiredSize.Width-3)),Math.Max(3,y-card.DesiredSize.Height-10));
         }
-        if(!Reduce) group.BeginAnimation(OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(180)));
-        if(!args.ContainsKey("keep")) Data.Later(8500,()=>marks.Children.Remove(group));
+        var rise=new TranslateTransform(0,6);group.RenderTransform=rise;
+        group.BeginAnimation(OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(200)));
+        rise.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(0,TimeSpan.FromMilliseconds(260)){EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut}});
+        if(!args.ContainsKey("keep")) Data.Later(8500,()=>{
+            var fade=new DoubleAnimation(0,TimeSpan.FromMilliseconds(220));
+            fade.Completed+=(s,e)=>marks.Children.Remove(group);
+            group.BeginAnimation(OpacityProperty,fade);
+        });
     }
 }

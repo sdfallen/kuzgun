@@ -8,7 +8,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Windows.Automation.Peers;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -29,169 +28,119 @@ class Smoke {
 
 partial class Desktop {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string cls,string title);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string cls,string title);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h,int msg,int w,StringBuilder s);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,int msg,int w,int l);
+    string Chat()=>string.Join("\n",history);
     void Require(bool test,string what){
-        if(!test)throw new Exception(what+" / "+Label("Status").Text+" / "+Field("Log").Text+" / "+Label("Account").Text);
-        Console.WriteLine(what);
-    }
-    async Task Click(string name){
-        var b=Btn(name);
-        if(!b.IsVisible||!b.IsEnabled)throw new Exception("Unavailable "+name);
-        b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await Task.Delay(150);
+        if(!test)throw new Exception(what+" / notice: "+Label("NoticeText").Text+" / chat: "+Chat());
+        Console.WriteLine("ok  "+what);
     }
     async Task Until(Func<bool> condition,int ms=22000){
         var w=Stopwatch.StartNew();
-        while(!condition()&&w.ElapsedMilliseconds<ms)await Task.Delay(60);
+        while(!condition()&&w.ElapsedMilliseconds<ms)await Task.Delay(40);
         if(!condition())Require(false,"timeout");
     }
-    void Shot(Window window,string file){
-        window.UpdateLayout();
-        var bmp=new RenderTargetBitmap((int)window.ActualWidth,(int)window.ActualHeight,96,96,PixelFormats.Pbgra32);
-        bmp.Render(window);
+    void Shot(string file){
+        composer.UpdateLayout();
+        var bmp=new RenderTargetBitmap((int)composer.ActualWidth,(int)composer.ActualHeight,96,96,PixelFormats.Pbgra32);
+        bmp.Render(composer);
         var encoder=new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bmp));
         using(var f=File.Create(file+".png"))encoder.Save(f);
     }
-    public void EndTest(){Quit();}
-    async Task TestBrowser(int pid){
-        await Click("Drive");
-        var t=Combo("Target").Items.Cast<Target>().Single(i=>i.Pid==pid&&i.Title.StartsWith("chrome  ·  FreefallFixture"));
-        Require(t.Valid(),"isolated Chrome target");
-        ShowWindowAsync(t.H,6);
-        await Until(()=>IsIconic(t.H));
-        await Click("Refresh");
-        t=Combo("Target").Items.Cast<Target>().Single(i=>i.Pid==pid&&i.Title.Contains("[Küçültülmüş] FreefallFixture"));
-        Require(t.Valid(true)&&!t.Valid(),"minimized target listed");
-        Combo("Target").SelectedItem=t;
-        Combo("Model").SelectedIndex=0;
-        Field("Task").Text="Open the local chrome://credits/ page in a new tab using only press ctrl+t, type \"chrome://credits/\", press return, then done. This is an offline browser test. Don't do anything else.";
-        await Click("Send");
-        Require(view=="Consent"&&!Btn("Allow").IsEnabled,"typed consent required");
-        Require(IsIconic(t.H),"no restore before consent");
-        await Click("Deny");
-        Require(IsIconic(t.H)&&child==null,"cancel leaves target minimized");
-        await Click("Send");
-        Field("Live").Text="live";
-        await Click("Allow");
-        await Until(()=>!IsIconic(t.H));
-        int approved=0;
-        while(child!=null){
-            await Until(()=>question!=null||child==null,95000);
-            if(child==null)break;
-            await Task.Delay(250);
-            var line=Field("Review").Text.Trim();
-            Console.WriteLine("Browser requested "+line);
-            if(!t.Valid()||!(approved==0&&(line=="press ctrl+t"||line=="press control+t")||
-                approved==1&&line=="type \"chrome://credits/\""||
-                approved==2&&(line=="press return"||line=="press enter"))){
-                await Click("Deny");throw new Exception("unexpected browser operation");
-            }
-            approved++;
-            await Click("Allow");
-        }
-        Console.WriteLine(Field("Log").Text);
-        var title=new StringBuilder(300);
-        GetWindowText(t.H,title,300);
-        Console.WriteLine("Test tab "+title);
-        Require(approved==3&&Label("Status").Text=="Sonucu kontrol et"&&
-            title.ToString().Contains("Credits"),"Chrome test actions");
+    void ShotOf(Window w,string file){
+        w.UpdateLayout();
+        var bmp=new RenderTargetBitmap(Math.Max(1,(int)w.ActualWidth),Math.Max(1,(int)w.ActualHeight),96,96,PixelFormats.Pbgra32);
+        var bg=new System.Windows.Shapes.Rectangle{Width=w.ActualWidth,Height=w.ActualHeight,Fill=Brushes.SlateGray};
+        bg.Measure(new Size(w.ActualWidth,w.ActualHeight));bg.Arrange(new Rect(0,0,w.ActualWidth,w.ActualHeight));
+        bmp.Render(bg);bmp.Render((Visual)w.Content);
+        var encoder=new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bmp));
+        using(var f=File.Create(file+".png"))encoder.Save(f);
     }
+    /// Frames WPF composed in one second while the working pill animates.
+    async Task<int> Frames(){
+        int frames=0;
+        EventHandler tick=(s,e)=>frames++;
+        System.Windows.Media.CompositionTarget.Rendering+=tick;
+        await Task.Delay(1000);
+        System.Windows.Media.CompositionTarget.Rendering-=tick;
+        return frames;
+    }
+    public void EndTest(){Quit();}
     public async Task SmokeTest(string[] args){
-        await Task.Delay(600);
-        Shot(panel,"setup");
-        await Click("Next");await Click("Back");await Click("Next");await Click("Next");await Click("Next");
-        Require(view=="Home"&&panel.ActualHeight<=SystemParameters.WorkArea.Height,"setup");
-        Shot(panel,"main");
+        await Task.Delay(700);
+        Require(composer.IsVisible&&Find<FrameworkElement>("Hint").IsVisible&&!Btn("Action").IsEnabled,"empty composer");
+        Shot("composer");
         Console.WriteLine("working set (MiB) "+Process.GetCurrentProcess().WorkingSet64/1048576);
-        await Click("Hide");Require(!panel.IsVisible&&tray.Visible,"tray");
-        if(toggle) Require(PostMessage(handle,0x312,1,0),"open shortcut registered");
-        else { Console.WriteLine("Open shortcut in use, using tray");Toggle(); }
-        await Until(()=>panel.IsVisible);
-        await Click("Settings");await Click("Check");await Until(()=>child==null);
-        Require(Label("Account").Text.Contains("doğrulandı"),"account");
-        Shot(panel,"options");
-        Find<CheckBox>("Voice").IsChecked=true;
-        Find<CheckBox>("Follow").IsChecked=true;
-        await Click("Save");
-        Require(hotMic,"talk shortcut registered "+micShortcut);
-        Require(overlay.Reduce||overlay.IsVisible,"cursor companion");
-        await Click("Settings");
-        Find<CheckBox>("Voice").IsChecked=false;
-        Find<CheckBox>("Follow").IsChecked=false;
-        await Click("Save");
-        Field("Task").Text="İlk adımı ekranda göster.";
-        Combo("Model").SelectedIndex=2;
-        await Click("Drive");await Click("Send");
-        Require(child==null&&view=="Home"&&Combo("Target").IsDropDownOpen,"no drive without a target");
-        Combo("Target").IsDropDownOpen=false;
-        await Click("Guide");await Click("Send");
-        Shot(panel,"permit");
-        await Click("Deny");
-        Require(view=="Home"&&child==null,"no worker on denial");
-        await Click("Send");await Click("Allow");
-        await Until(()=>child==null);
-        Require(!failed&&Label("Status").Text=="Rehber hazır"&&overlay.IsVisible,"guide");
-        await Task.Delay(1300);
-        Shot(overlay,"guide");
-        Show("Home");Shot(panel,"result");await Click("Clear");
-        await Click("Dry");await Click("Send");await Click("Allow");
-        await Until(()=>child==null);
-        Require(Label("Status").Text=="Yalnızca plan"&&panel.IsVisible,"dry-run");
-        Shot(panel,"preview");
-        const string claim="YouTube'u Chrome'da açtım.";
-        Event(new Map{{"event","answer"},{"text",claim}});
-        Event(new Map{{"event","end"},{"status","done"},{"text",claim}});
-        Require(!Field("Log").Text.Contains(claim)&&Field("Log").Text.Contains("İşlem yapılmadı"),"preview never claims execution");
-        Combo("Model").SelectedIndex=0;
-        string original=Field("Task").Text;
-        await Click("GoDrive");
-        Require(mode==3&&child==null&&Combo("Target").IsDropDownOpen&&Field("Task").Text==original,"Drive picker keeps task without starting");
-        Combo("Target").IsDropDownOpen=false;
-        Event(new Map{{"event","end"},{"status","reported"},{"text",claim},{"sent",0}});
-        Require(Label("Status").Text=="Girdi gönderilmedi"&&!Field("Log").Text.Contains(claim),"no input cannot succeed");
-        Show("Home");await Click("Clear");
-        if(args.Length==0)return;
+
+        Draft.Text="taslak";
+        Require(Btn("Action").IsEnabled&&!Find<FrameworkElement>("Hint").IsVisible,"send enabled with text");
+        Escape();Require(Draft.Text==""&&composer.IsVisible,"Esc clears the draft");
+        Escape();await Task.Delay(300);Require(!composer.IsVisible,"Esc on empty hides");
+        if(toggle) Require(PostMessage(handle,0x312,1,0),"open shortcut");
+        else Toggle();
+        await Until(()=>composer.IsVisible);
+
+        Start("account",new{op="account"});await Until(()=>child==null,45000);
+        Require(Label("NoticeText").Text.Contains("doğrulandı"),"account");
+
+        Console.WriteLine("render tier "+(RenderCapability.Tier>>16));
+        HideNotice();await Task.Delay(300);
+        SetRunning(true,"Ölçüm");
+        Console.WriteLine("frames per second, animation only "+await Frames());
+        SetRunning(false);
+        // Offline model: a question is echoed into the chat and answered, with no consent step.
+        modelChoice=Demo;
+        Draft.Text="Merhaba, ekranda ne var?";
+        Submit();
+        Require(Running&&Find<FrameworkElement>("Working").IsVisible&&Find<FrameworkElement>("StopGlyph").IsVisible,"runs at once");
+        int fps=await Frames();
+        Console.WriteLine("frames per second while working "+fps);
+        Require(fps>=50,"60 FPS animation ("+fps+")");
+        Shot("working");
+        await Until(()=>child==null,60000);
+        Require(Chat().Contains("Merhaba, ekranda ne var?")&&Chat().Contains("çevrimdışı örnek"),"question and answer remembered");
+        Require(!Find<FrameworkElement>("Notice").IsVisible||Label("NoticeText").Text=="","no error");
+        Require(overlay.Caption.IsVisible,"answer written on the screen");
+        ShotOf(overlay.Caption,"caption");
+        // The agent cursor glides between targets at the display's frame rate.
+        overlay.Cursor.Appear(Dock());
+        int hop=0;
+        var hops=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(330)};
+        hops.Tick+=(s2,e2)=>{hop++;overlay.Aim(300+(hop%3)*260,250+(hop%2)*180,hop%2==0);};
+        hops.Start();
+        int glide=await Frames();
+        hops.Stop();
+        Console.WriteLine("frames per second while the cursor glides "+glide);
+        Require(glide>=50&&overlay.Cursor.IsVisible,"cursor glides at 60 FPS ("+glide+")");
+        ShotOf(overlay.Cursor,"cursor");
+        overlay.Cursor.Leave(Dock());await Task.Delay(700);
+        Require(!overlay.Cursor.IsVisible,"cursor docks and hides");
+        await Task.Delay(400);Shot("chat");
+
+        Event(new Map{{"event","end"},{"status","error"},{"text","bağlantı yok"}});
+        Require(Find<FrameworkElement>("NoticeAction").IsVisible&&Label("NoticeText").Text.Contains("bağlantı yok"),"retry notice");
+        await Task.Delay(300);Shot("notice");
+        HideNotice();ClearChat();await Task.Delay(300);
+
+        if(args.Length<2||args[1]!="drive")return;
+        // Live: the composer gives focus back to the test window, and the model types into it.
         int pid=int.Parse(args[0]);
-        if(args.Length==2&&args[1]=="chrome"){
-            await TestBrowser(pid);
-            return;
-        }
-        var name="Freefall Local EDIT "+pid;
-        await Click(args[1]=="drive"?"Drive":"BackgroundMode");
-        var t=Combo("Target").Items.Cast<Target>().Single(i=>i.Pid==pid&&i.Title.EndsWith("  ·  "+name));
-        Require(t.Valid(),"fixture identity");
-        var field=FindWindowEx(t.H,IntPtr.Zero,"Edit",null);
-        Require(field!=IntPtr.Zero,"edit");
-        Combo("Target").SelectedItem=t;
-        Combo("Model").SelectedIndex=0;
-        Field("Task").Text=mode==3?
-            "This is a disposable local test window. Its only text field already has keyboard focus. Use only the line type \"FREEFALL_OK\" once, then done. Do not press any keys or click.":
-            "Click once in the center of the only white text field in the test window, then type \"BG_OK\" once. Then done. No other actions.";
-        await Click("Send");
-        Require(view=="Consent"&&!Btn("Allow").IsEnabled,"typed consent required");
-        Field("Live").Text="live";Shot(panel,"live");await Click("Allow");
-        int approvals=0;
-        while(child!=null){
-            await Until(()=>question!=null||child==null,95000);
-            if(child==null)break;
-            await Task.Delay(260);
-            var line=Field("Review").Text.Trim();
-            Shot(panel,"confirm");
-            Console.WriteLine("requested "+line);
-            if(!t.Valid()||!t.Title.EndsWith(name)||approvals>1||
-              !(mode==3&&line=="type \"FREEFALL_OK\""&&approvals==0||
-                mode==2&&(approvals==0&&System.Text.RegularExpressions.Regex.IsMatch(line,@"^click \d+ \d+$")||approvals==1&&line=="type \"BG_OK\""))){
-                await Click("Deny");throw new Exception("unexpected operation");
-            }
-            approvals++;
-            await Click("Allow");
-        }
-        Console.WriteLine(Field("Log").Text);
+        var window=FindWindow(null,"Freefall Local EDIT "+pid);
+        var field=FindWindowEx(window,IntPtr.Zero,"Edit",null);
+        Require(window!=IntPtr.Zero&&field!=IntPtr.Zero,"fixture");
+        SetForegroundWindow(window);await Task.Delay(300);
+        modelChoice=0; // Claude Haiku
+        Appear();
+        Draft.Text="Bu tek kullanımlık yerel test penceresi. Metin alanı zaten odakta. Yalnızca type \"FREEFALL_OK\" satırını bir kez kullan, sonra done.";
+        Submit();
+        await Task.Delay(150);
+        Require(GetForegroundWindow()==window,"focus returns to the task window");
+        await Until(()=>child==null,180000);
+        Console.WriteLine("chat: "+Chat()+" / notice: "+Label("NoticeText").Text);
         var value=new StringBuilder(90);SendMessage(field,13,90,value);
-        Require(approvals>0&&value.ToString()==(mode==3?"FREEFALL_OK":"BG_OK"),"exact fixture input "+value);
-        Require(Field("Log").Text.Contains("Gönderildi")&&Label("Status").Text=="Sonucu kontrol et","issued input, unverified outcome");
-        Show("Home");Shot(panel,"result-"+args[1]);
+        Require(value.ToString()=="FREEFALL_OK","typed without asking: "+value);
     }
 }
