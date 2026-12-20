@@ -17,6 +17,12 @@ import time
 DEFAULT_MODEL = "gpt-6.1-terra"
 EFFORT = "low"
 FPS = 5
+# The words go onto the screen as one small pill, read at a glance: the planner
+# prompt's "full detail" answer card was made for a panel, not for this.
+BRIEF = ("You are a screen assistant: everything you show the user (say, answer, text, card, and the done "
+         "summary) is one short sentence of at most 20 words, about 120 characters, in the user's language. "
+         "Answer only what was asked. No lists, headings, steps or explanations unless the user asks for "
+         "detail; then still keep it under 60 words. The done summary is at most 6 words.")
 # Without this a quick model that closed an app could read the empty screen as
 # "the app is missing", open it again, then close it again (a close/open loop).
 STAY_DONE = ("When the screen already shows the request fulfilled (for example the app you were asked to "
@@ -169,6 +175,7 @@ async def run(req, prepared=None):
                                      language="tr", platform="windows"))
     trace("run: executor+gate+brain")
     brain.hints.append(STAY_DONE)
+    brain.hints.append(BRIEF)
     # A near-live feed: the brain sees an action's effect within a fifth of a second.
     capture = Capturer(make_backend(), display, clock, ring, fps=FPS, max_edge=1280,
                        on_capture_lost=lambda: stop.trigger("Görüntü kaybedildi."))
