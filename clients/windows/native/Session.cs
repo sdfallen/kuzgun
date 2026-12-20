@@ -17,8 +17,10 @@ partial class Desktop {
         if(child!=null||view!="Home")return;
         selected=Combo("Target").SelectedItem as Target;
         if(string.IsNullOrWhiteSpace(Field("Task").Text)){Fail("Önce bir görev yaz.");return;}
-        if(selected==null||!selected.Valid()||mode>=2&&selected.H==IntPtr.Zero){
-            Fail("Pencereleri yenile ve açık bir hedef seç.");return;
+        if(selected==null||!selected.Valid(mode==3)||mode>=2&&selected.H==IntPtr.Zero){
+            if(mode>=2)ChooseTarget();
+            else Fail("Pencere değişti. Yeni bir pencere seç.");
+            return;
         }
         int index=Combo("Model").SelectedIndex;
         model=index==0?"":index==2?"demo":Field("ModelName").Text.Trim();
@@ -27,14 +29,15 @@ partial class Desktop {
         }
         if(mode>=2&&model=="demo"){Fail("Örnek gösterim yalnız Dry-run ve Guide ile çalışır.");return;}
         overlay.Clear();Save();question=null;Status("İzin bekliyor","#F2A600");
-        Label("AskTitle").Text="Bu görev için paylaşım";
+        Label("AskTitle").Text=new[]{"Planı önizle","Ekranda göster","Background için izin","Drive için izin"}[mode];
         Label("Disclosure").Text=(model=="demo"?"Yerel örnek. Görüntü ağ üzerinden gönderilmez. Görevin yerine sabit örnek gösterilir.":
             "Görev metni ve görüntüler OpenAI’ye gider. Codex plan sınırların geçerli. Hassas bilgileri kapat.")+
             "\n\n"+Btn(choices[mode]).Content+"  •  "+selected.Title;
+        if(mode==3&&IsIconic(selected.H))Label("Disclosure").Text+="\nİzin verdiğinde bu pencere geri açılacak.";
         Field("Review").Text=Field("Task").Text;
         Label("Warning").Text=mode>=2?"Gerçek girdi üretir. Her işlem ayrıca sorulur. İki kez Esc durdurur. Devam etmek için live yaz.":descriptions[mode];
         Field("Live").Clear();Visible("Live",mode>=2);
-        Btn("Allow").IsEnabled=mode<2;Btn("Allow").Content="Bir kez izin ver";
+        Btn("Allow").IsEnabled=mode<2;Btn("Allow").Content=mode==0?"Yalnızca önizle":"Bir kez izin ver";
         Show("Consent"); Btn("Deny").Focus();
     }
     void Deny(){
@@ -42,9 +45,17 @@ partial class Desktop {
         if(child==null)Status("İptal edildi","#5A606C");
         Show("Home");
     }
-    void Approve(){
+    async void Approve(){
         if(view!="Consent"||!Btn("Allow").IsEnabled)return;
         Btn("Allow").IsEnabled=false;
+        if(mode==3&&question==null&&selected.Valid(true)&&IsIconic(selected.H)){
+            var candidate=selected;
+            ShowWindowAsync(candidate.H,9); // SW_RESTORE only after consent
+            for(int n=0;n<40&&IsIconic(candidate.H);n++)
+                await System.Threading.Tasks.Task.Delay(50);
+            if(view!="Consent"||quitting||selected!=candidate)return;
+            if(!candidate.Valid()){Fail("Pencere açılamadı. Hedefi yeniden seç.");return;}
+        }
         panel.Hide();view="Home";
         bool valid=selected.Valid();
         if(mode==3&&valid){
@@ -161,11 +172,14 @@ partial class Desktop {
             Field("Task").CaretIndex=Field("Task").Text.Length;Status("Metin hazır");break;
         case "ready":
             Status("Düşünüyor","#FF6233");
-            overlay.Message("Düşünüyor   •   Esc × 2");Log("Görüntü alındı   "+d.S("width")+" × "+d.S("height"));break;
+            overlay.Message(mode==0?"Plan hazırlanıyor • İşlem yapılmayacak":"Düşünüyor   •   Esc × 2");Log("Görüntü alındı   "+d.S("width")+" × "+d.S("height"));break;
         case "step":
-            Status("Çalışıyor","#FF6233");Log((mode==0?"Önizleme   ":"İşlem   ")+text);break;
-        case "answer":reply=text;Log(text);overlay.Message(text);break;
+            Status("Çalışıyor","#FF6233");Log((mode==0?"Plan   ":"Gönderildi   ")+text);break;
+        case "answer":
+            if(mode==1){reply=text;Log(text);overlay.Message(text);}
+            break;
         case "draw":
+            if(mode==0||mode>=2&&d.S("verb")=="answer")break;
             if(d.S("verb")=="answer"){reply=((Map)d["args"]).S("text");Log(reply);}
             overlay.Draw(d);break;
         case "confirm":
@@ -180,12 +194,22 @@ partial class Desktop {
         case "end":
             started=true;question=null;
             string status=d.S("status");
-            bool ok=status=="done";
-            string title=ok?(mode==0?"Önizleme bitti":"Tamamlandı"):status=="stopped"?"Durduruldu":
+            if(mode==0&&(status=="preview"||status=="done"||status=="unverified"||status=="asked"||status=="max_turns")){
+                Status("Yalnızca plan","#BD6516");
+                Log("İşlem yapılmadı. Uygulamak için Drive ile çalıştır’ı seç.");
+                overlay.Message("Önizleme • Bilgisayarında işlem yapılmadı.","pause",5000);
+                Show("Home");
+                break;
+            }
+            bool guide=mode==1&&status=="done";
+            bool live=mode>=2;
+            if(live&&(status=="done"||status=="reported")&&d.N("sent")==0)status="no_input";
+            string title=guide?"Rehber hazır":status=="stopped"?"Durduruldu":status=="no_input"?"Girdi gönderilmedi":
                 status=="reported"?"Sonucu kontrol et":status=="asked"?"Yanıt bekliyor":status=="max_turns"?"Tur sınırı":status=="unverified"?"Doğrulanamadı":"Hata";
-            Status(title,ok?"#1FA971":"#BC5322");Log(title+"   "+text);
-            if(ok)overlay.Message(reply!=""?reply:text,"done",12000);
-            else if(status=="reported"){overlay.Message("Modelin bildirimi • "+text+"\nSonucu kontrol et.","pause",10000);Show("Home");}
+            if(status=="no_input")text="İşlem uygulanmadı. Hedef pencereyi ve görevini kontrol et.";
+            Status(title,guide?"#1FA971":"#BC5322");Log(title+"   "+text);
+            if(guide)overlay.Message(reply!=""?reply:text,"done",12000);
+            else if(status=="reported"||status=="no_input"){overlay.Message(text,"pause",7500);Show("Home");}
             else {overlay.Clear();Show("Home");}
             if(!panel.IsVisible)Data.Later(12500,()=>{if(child==null&&view=="Home"&&!panel.IsVisible){panel.ShowActivated=false;panel.Show();panel.ShowActivated=true;}});
             break;

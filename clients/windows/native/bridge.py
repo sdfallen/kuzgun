@@ -34,6 +34,18 @@ def account():
     return chatgpt.login_status(exe) if exe else "missing"
 
 
+def outcome(mode, result, sent, said):
+    """Framework completion describes a model turn, not a verified OS effect."""
+    if mode == "dry" and result.status in ("done", "asked", "unverified", "max_turns"):
+        return "preview", "Yalnızca önizleme. Fare veya klavye girdisi gönderilmedi."
+    if mode in ("drive", "background") and result.status in ("done", "unverified", "asked", "max_turns"):
+        if not sent:
+            return "no_input", "Hedefe girdi gönderilmedi. Modelin bildirdiği sonuç doğrulanmadı."
+        return ("reported" if result.status == "done" else result.status,
+                f"{sent} girdi adımı gönderildi. Sonucu hedef pencerede kontrol et.")
+    return result.status, result.error or result.summary or "\n".join(said)
+
+
 class Channel:
     def __init__(self, stop, ui_pid):
         self.stop = stop
@@ -133,17 +145,22 @@ async def run(req):
             return v
 
     class DesktopExecutor(Executor):
+        sent = 0
         async def execute(self, cmd, frame):
             if live and cmd.verb in ("hold", "release", "drag"):
                 stop.trigger("Sürekli basma ve sürükleme kapalı.")
                 return ExecResult(cmd, error=stop.reason)
-            if cmd.verb in SHOW_VERBS and frame:
+            if mode == "dry":
+                if cmd.verb in INPUT_VERBS - {"wait"}:
+                    emit("step", text=cmd.as_written[:500])
+            elif live and cmd.verb in ("answer", "el_answer"):
+                pass  # a model's free-form answer isn't evidence of a dispatched command
+            elif cmd.verb in SHOW_VERBS and frame:
                 emit("draw", verb=cmd.verb, args=cmd.args, width=frame.width, height=frame.height,
                      x=display.x, y=display.y, w=display.width_pt, h=display.height_pt)
             elif cmd.verb == "say":
-                emit("answer", text=cmd.args["text"])
-            elif cmd.verb in INPUT_VERBS:
-                emit("step", text=cmd.as_written[:500])
+                if mode == "guide" or not live:
+                    emit("answer", text=cmd.args["text"])
             try:
                 result = await super().execute(cmd, frame)
             except Exception as exc:
@@ -151,6 +168,11 @@ async def run(req):
                 raise
             if live and result.error:
                 stop.trigger(result.error)
+            elif (live and result.injected and cmd.verb in INPUT_VERBS - {"wait"}
+                  and any(e.kind != "sleep" and not (mode == "background" and e.kind == "mouse_move")
+                          for e in result.events)):
+                self.sent += 1
+                emit("step", text=cmd.as_written[:500])
             return result
 
     executor = DesktopExecutor(backend, clock, stop, live=live)
@@ -193,9 +215,8 @@ async def run(req):
             emit("end", status="stopped", text=stop.reason)
         else:
             result = executing.result()
-            emit("end", status="reported" if live and result.status == "done" else result.status,
-                 text=result.error or result.summary or "\n".join(brain.said),
-                 frames=capture.stats["kept"])
+            status, text = outcome(mode, result, executor.sent, brain.said)
+            emit("end", status=status, text=text, sent=executor.sent, frames=capture.stats["kept"])
     finally:
         executor.release_all()
         capture.stop()

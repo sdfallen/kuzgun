@@ -21,6 +21,7 @@ partial class Desktop {
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hwnd,int cmd);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out int pid);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd,StringBuilder title,int size);
@@ -38,18 +39,18 @@ partial class Desktop {
     readonly string[] choices={"Dry","Guide","BackgroundMode","Drive"};
     readonly string[] modes={"dry","guide","background","drive"};
     readonly string[] descriptions={
-        "Yalnızca önizleme. Tıklama ve yazma yapılmaz.",
+        "Dry-run yalnızca planı gösterir. Bilgisayarında işlem yapılmaz.",
         "Ekranda anlatır ve işaretler. Adımları sen uygularsın.",
         "Deneysel • Yalnızca standart Win32 düğmeleri ve Edit alanları. İmleç yerinde kalır.",
-        "Deneysel • Seçilen pencereyi fare ve klavyeyle yönetir. Kullanıcı girdisinde durur."};
+        "Seçtiğin pencerede onayladığın adımları uygular. Fare veya klavyeyi devralırsan durur."};
     class Target {
         public IntPtr H;
         public int Pid;
         public string Title {get;set;}
-        public bool Valid() {
+        public bool Valid(bool allowMinimized=false) {
             if(H==IntPtr.Zero) return true;
             GetWindowThreadProcessId(H,out int p);
-            return Pid==p && IsWindowVisible(H)&&!IsIconic(H);
+            return Pid==p && IsWindowVisible(H)&&(allowMinimized||!IsIconic(H));
         }
     }
     Target selected;
@@ -149,14 +150,16 @@ partial class Desktop {
         list.Items.Add(new Target{Title=mode<2?"Ana ekranın tamamı":"Bir pencere seç…"});
         list.SelectedIndex=0;
         EnumWindows((h,l)=>{
-            if(!IsWindowVisible(h)||IsIconic(h))return true;
+            if(!IsWindowVisible(h))return true;
+            bool minimized=IsIconic(h);
+            if(minimized&&mode!=3)return true;
             GetWindowThreadProcessId(h,out int pid);
             if(pid==self||pid<=0)return true;
             var title=new StringBuilder(300);
             if(GetWindowText(h,title,300)==0)return true;
             try{
                 using(var p=Process.GetProcessById(pid)){
-                    var row=new Target{Title=p.ProcessName+"  ·  "+title,H=h,Pid=pid};
+                    var row=new Target{Title=p.ProcessName+"  ·  "+(minimized?"[Küçültülmüş] ":"")+title,H=h,Pid=pid};
                     list.Items.Add(row);
                     if(previous!=null&&previous.H==h&&previous.Pid==pid)list.SelectedItem=row;
                 }
@@ -171,7 +174,32 @@ partial class Desktop {
             Btn(choices[j]).Foreground=Data.Ink(j==i?"#15171C":"#5A606C");
         }
         Label("ModeInfo").Text=descriptions[i];
+        Label("ShareLabel").Text=i>=2?"İşlem yapılacak pencere":"Paylaşılacak alan";
+        Btn("Send").Content=new[]{"Önizle","Ekranda göster","Background ile çalıştır…","Drive ile çalıştır…"}[i];
+        Visible("GoDrive",i<2);
         Windows();
+    }
+    void ChooseTarget(){
+        Windows();
+        var list=Combo("Target");
+        Status("Hedef seç","#BD6516");
+        Log("İşlem başlamadı. Önce uygulama penceresini seç. Listede yoksa pencereyi açıp yenile.");
+        list.BringIntoView();
+        list.Focus();
+        list.IsDropDownOpen=true;
+    }
+    void PrepareDrive(){
+        if(child!=null||view!="Home")return;
+        overlay.Clear();
+        Mode(3);
+        if(Combo("Model").SelectedIndex==2){
+            Status("Model seç","#BD6516");
+            Log("Örnek gösterim işlem yapamaz. Drive için ChatGPT modelini seç.");
+            Combo("Model").IsDropDownOpen=true;
+            return;
+        }
+        if(((Target)Combo("Target").SelectedItem).H==IntPtr.Zero)ChooseTarget();
+        else Review();
     }
     void Toggle(){
         if(view=="Consent"){Show(view);return;}
@@ -219,8 +247,14 @@ partial class Desktop {
         On("Setup",()=>Welcome(0));On("Save",()=>{Save();Show("Home");});
         On("Refresh",Windows);On("Check",()=>Start("account",new{op="account"}));
         On("Clear",()=>{Log("",true);overlay.Clear();Status("Hazır");});
-        On("Send",Review);On("Stop",Stop);On("Deny",Deny);On("Allow",Approve);
+        On("GoDrive",PrepareDrive);On("Send",Review);On("Stop",Stop);On("Deny",Deny);On("Allow",Approve);
         for(int i=0;i<4;i++){int j=i;On(choices[i],()=>Mode(j));}
+        Combo("Target").DropDownClosed+=(s,e)=>{
+            if(mode>=2&&Combo("Target").SelectedItem is Target t&&t.H!=IntPtr.Zero){
+                Status("Onay gerekli","#BD6516");
+                Log(IsIconic(t.H)?"Küçültülmüş pencere izninden sonra geri açılacak.":"Hedef seçildi. İzinleri incelemek için “"+Btn("Send").Content+"” düğmesine bas.");
+            }
+        };
         Combo("Model").SelectionChanged+=(s,e)=>Visible("ModelName",Combo("Model").SelectedIndex==1);
         Field("Task").TextChanged+=(s,e)=>Visible("Hint",Field("Task").Text=="");
         Field("Task").PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Enter){e.Handled=true;Review();}};

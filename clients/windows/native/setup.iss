@@ -1,7 +1,7 @@
 [Setup]
 AppId=FreefallNativeWindows
 AppName=Freefall
-AppVersion=0.3.0.1
+AppVersion=0.3.0.3
 AppPublisher=Freefall contributors (local Windows build)
 DefaultDirName={localappdata}\Programs\FreefallNative
 PrivilegesRequired=lowest

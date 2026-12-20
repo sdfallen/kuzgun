@@ -97,7 +97,6 @@
       <Border Background="#F2F3F5" CornerRadius="11" Padding="7" BorderThickness="1" BorderBrush="#E3E5E8">
        <DockPanel>
         <Button Name="Mic" Padding="6" FontFamily="Segoe MDL2 Assets" Content="&#xE720;" FontSize="17" Foreground="#F45122" BorderBrush="#FF6233" Background="White" Width="34" Height="34" ToolTip="Basılı tut ve konuş"/>
-        <Button Name="Send" DockPanel.Dock="Right" Width="34" Height="34" Padding="0" Style="{StaticResource Primary}" FontFamily="Segoe MDL2 Assets" Content="&#xE74A;" ToolTip="Görevi incele (Enter)"/>
         <Grid Margin="10,0">
          <TextBlock Name="Hint" Foreground="#727781" FontSize="15" IsHitTestVisible="False" Text="Freefall’a bir görev yaz…"/>
          <TextBox Name="Task" FontSize="15" Background="Transparent" BorderThickness="0" VerticalContentAlignment="Center" TextWrapping="Wrap" MaxLength="4000" MaxHeight="94" VerticalScrollBarVisibility="Auto"/>
@@ -119,10 +118,14 @@
        <ComboBoxItem>Çevrimdışı • Örnek gösterim</ComboBoxItem>
       </ComboBox>
       <TextBox Name="ModelName" Visibility="Collapsed" Padding="7" Margin="0,5,0,0" MaxLength="80" ToolTip="Hesabının desteklediği Codex model kimliği"/>
-      <TextBlock Style="{StaticResource Label}">Paylaşılacak alan</TextBlock>
+      <TextBlock Name="ShareLabel" Style="{StaticResource Label}">Paylaşılacak alan</TextBlock>
       <DockPanel>
        <Button Name="Refresh" DockPanel.Dock="Right" Content="&#xE72C;" FontFamily="Segoe MDL2 Assets" ToolTip="Pencereleri yenile" Margin="5,0,0,0"/>
        <ComboBox Name="Target" MaxDropDownHeight="190" TextSearch.TextPath="Title" DisplayMemberPath="Title"/>
+      </DockPanel>
+      <DockPanel Margin="0,12,0,0">
+       <Button Name="GoDrive" DockPanel.Dock="Right" Content="Drive ile çalıştır…" Padding="13,8" Margin="8,0,0,0" ToolTip="Hedef pencere seç ve izinleri incele"/>
+       <Button Name="Send" Style="{StaticResource Primary}" Content="Önizle" ToolTip="İzinleri incele (Enter)"/>
       </DockPanel>
      </StackPanel>
      <DockPanel Margin="0,15,0,8" LastChildFill="False">
@@ -131,8 +134,8 @@
       <Button Name="Clear" DockPanel.Dock="Right" Content="Temizle" FontSize="12" Padding="9,3" Background="White" Foreground="#5A606C"/>
      </DockPanel>
      <Border Background="#F2F3F5" CornerRadius="11" Padding="13">
-      <ScrollViewer Name="Flow" MaxHeight="166" VerticalScrollBarVisibility="Auto">
-       <TextBox Name="Log" BorderThickness="0" Background="Transparent" IsReadOnly="True" TextWrapping="Wrap" Padding="0" Text="Bir görev yaz veya mikrofonu basılı tut. Göndermeden önce paylaşımı onaylayacaksın."/>
+      <ScrollViewer Name="Flow" MaxHeight="128" VerticalScrollBarVisibility="Auto">
+       <TextBox Name="Log" BorderThickness="0" Background="Transparent" IsReadOnly="True" TextWrapping="Wrap" Padding="0" Text="Önizleme yalnızca planı gösterir. Gerçek işlem için Drive ile çalıştır’ı seç."/>
       </ScrollViewer>
      </Border>
      <TextBlock Name="Keys" Margin="0,11,0,0" FontSize="12" Foreground="#636973"/>

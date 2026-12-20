@@ -5,6 +5,24 @@ import time
 import sys
 import subprocess
 
+def test_outcome():
+    from types import SimpleNamespace
+    from bridge import outcome
+    claim = "YouTube'u Chrome'da açtım."
+    for status in ("done", "unverified", "asked", "max_turns"):
+        result = SimpleNamespace(status=status, error=None, summary=claim)
+        for mode in ("drive", "background"):
+            label, message = outcome(mode, result, 0, [claim])
+            assert label == "no_input" and claim not in message
+            label, message = outcome(mode, result, 2, [claim])
+            assert "2 girdi" in message and claim not in message and label != "done"
+        label, message = outcome("dry", result, 0, [claim])
+        assert label == "preview" and claim not in message
+    result.status = "error"
+    result.error = "capture failure"
+    assert outcome("drive", result, 0, []) == ("error", result.error)
+
+
 def test_policy():
     from bridge import validate
     for mode in ("drive","background"):
