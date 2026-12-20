@@ -1,0 +1,9 @@
+# Standalone preview. The user profile's Freefall config is not modified.
+provider = "chatgpt:"
+decider = "local"
+confirmations = true
+risk_check = "mutating"
+risk_fast_path = false
+max_seconds = 120.0
+app_notes = false
+stt_early = "off"

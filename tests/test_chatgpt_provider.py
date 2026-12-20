@@ -31,9 +31,8 @@ from freefall.types import Frame
 STUB = Path(__file__).with_name("codex_stub.py")
 MSGS = [Message("system", "SYSTEM PROMPT"), Message("user", "Task: open a new Safari tab")]
 FRAME = Frame(b"\xff\xd8jpeg", 64, 40, 0.0)
-# Trusting a Codex rests on POSIX owners and mode bits; on Windows none is
-# trusted (test_doctor_without_posix_ownership_checks), and the stub runs by shebang.
-posix_only = pytest.mark.skipif(sys.platform == "win32", reason="no Codex is trusted on Windows yet")
+# These fixtures rely on POSIX mode bits and an executable shebang.
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX ownership/shebang fixture")
 
 
 @pytest.fixture(autouse=True)
@@ -51,7 +50,7 @@ def codex(tmp_path, monkeypatch):
     Codex a trimmed environment, so the stub's settings travel in a file the
     wrapper loads, not in environment variables."""
     if sys.platform == "win32":
-        pytest.skip("no Codex is trusted on Windows yet")
+        pytest.skip("the stub fixture requires an executable POSIX shebang")
     exe = tmp_path / "bin" / "codex"
     exe.parent.mkdir()
     settings = tmp_path / "stub-settings.json"
@@ -118,8 +117,9 @@ def unexpected_status(_):
     pytest.fail("doctor must not probe Codex login status")
 
 
+@posix_only
 def test_doctor_without_posix_ownership_checks(tmp_path, monkeypatch):
-    """Windows has no getuid. Neither discovery nor an explicit path can establish trust."""
+    """Without native ownership checks, neither discovery nor an explicit path establishes trust."""
     exe = make_exe(tmp_path / "bin/codex")
     monkeypatch.delattr(os, "getuid", raising=False)
     monkeypatch.setattr(Path, "home", lambda: tmp_path)

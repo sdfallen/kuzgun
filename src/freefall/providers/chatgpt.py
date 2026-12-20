@@ -9,8 +9,9 @@ What Freefall does and does not do here:
 - It finds `codex` in the usual install folders, then absolute PATH folders
   (never empty, relative or current-folder entries), or takes an absolute
   `codex_bin` / FREEFALL_CODEX_BIN. The file and its folder must be owned by
-  root or the user and not writable by others. It never installs or downloads
-  it, and every Codex command runs with that one path, a trimmed environment
+  root or the user and not writable by others (native protected ACLs on
+  Windows). It never installs or downloads it, and every Codex command runs
+  with that one path, a trimmed environment
   (no API keys) and the home or an empty folder as working folder.
 - It never reads, copies or forwards the user's Codex credentials. It only
   runs the CLI, which signs in by itself; sign-in state comes from the
@@ -41,6 +42,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from collections import deque
 from glob import glob
 from pathlib import Path
@@ -171,6 +173,20 @@ _SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
 def _candidate_dirs(home: Path) -> list[str]:
     """Where `codex` usually lives. Searched before PATH, so an earlier PATH
     folder cannot shadow a normal install."""
+    if sys.platform == "win32":
+        # Native executables only. npm's .cmd shim is deliberately not run.
+        dirs = [
+            str(home / ".local" / "bin"),
+            str(home / "AppData" / "Local" / "Programs" / "Codex"),
+        ]
+        modules = home / "AppData" / "Roaming" / "npm" / "node_modules"
+        # npm has shipped both bin/codex.exe and codex/codex.exe layouts.
+        # Search the actual native package, never the generated .cmd shim.
+        for root in (modules / "@openai" / "codex" / "node_modules", modules):
+            for arch, target in (("x64", "x86_64"), ("arm64", "aarch64")):
+                vendor = root / "@openai" / f"codex-win32-{arch}" / "vendor" / f"{target}-pc-windows-msvc"
+                dirs.extend(str(vendor / layout) for layout in ("bin", "codex"))
+        return dirs
     dirs = [
         str(home / ".local/bin"),
         "/opt/homebrew/bin",
@@ -185,7 +201,16 @@ def _candidate_dirs(home: Path) -> list[str]:
 
 
 def ownership_issue() -> str | None:
-    """Windows needs a native ownership check before we can trust a CLI."""
+    """No provider runs unless native ownership checks are available."""
+    if sys.platform == "win32":
+        from . import windows_trust
+
+        if windows_trust.available():
+            return None
+        return (
+            "Freefall could not verify Windows file ownership and ACLs. "
+            "Choose another provider."
+        )
     if not hasattr(os, "getuid"):
         return (
             "Freefall could not find a trusted Codex CLI because file ownership checks "
@@ -196,6 +221,10 @@ def ownership_issue() -> str | None:
 
 def _safe_owner(path: Path) -> bool:
     """Owned by root or this user, not writable by others (or by a group that is not wheel/admin)."""
+    if sys.platform == "win32":
+        from . import windows_trust
+
+        return windows_trust.trusted_path(path, directory=True)
     if ownership_issue():
         return False
     try:
@@ -212,6 +241,10 @@ def trusted_executable(path: str | Path) -> str | None:
     nobody but root, admins or this user can replace: the file, its folder,
     and the file and folder a symlink points to. Else None."""
     p = Path(path)
+    if sys.platform == "win32":
+        from . import windows_trust
+
+        return str(p) if windows_trust.trusted_path(p, directory=False) else None
     if not p.is_absolute():
         return None
     try:
@@ -260,7 +293,7 @@ def find_codex(config: Any = None, env: dict[str, str] | None = None, home: Path
         if folder in seen or not _safe_owner(Path(folder)):
             continue
         seen.add(folder)
-        found = trusted_executable(os.path.join(folder, "codex"))
+        found = trusted_executable(os.path.join(folder, "codex.exe" if sys.platform == "win32" else "codex"))
         if found:
             return found
     return None
@@ -291,17 +324,31 @@ _ENV_KEEP = {
 }
 
 
+# Required by a native Windows binary (and the Windows TLS/network stack).
+# No arbitrary environment, API key, NODE_OPTIONS, or COMSPEC is copied.
+_WINDOWS_ENV_KEEP = {
+    "SYSTEMROOT", "WINDIR", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
+    "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "USERNAME",
+}
+
+
 def child_env(codex: str, env: dict[str, str] | None = None, home: Path | None = None) -> dict[str, str]:
     """A trimmed environment for Codex. PATH holds only trusted folders: where
     `codex` was found, where it really lives (an npm install runs
     `#!/usr/bin/env node`), the usual install folders and the system ones."""
     env = os.environ if env is None else env
     out = {k: v for k, v in env.items() if k in _ENV_KEEP or k.startswith("LC_")}
+    system_path = _SYSTEM_PATH
+    if sys.platform == "win32":
+        from . import windows_trust
+
+        out.update({k.upper(): v for k, v in env.items() if k.upper() in _WINDOWS_ENV_KEEP})
+        system_path = windows_trust.system_dirs()
     folders = [
         os.path.dirname(codex),
         os.path.dirname(os.path.realpath(codex)),
         *_candidate_dirs(home or Path.home()),
-        *_SYSTEM_PATH,
+        *system_path,
     ]
     path: list[str] = []
     for f in folders:
@@ -314,15 +361,20 @@ def child_env(codex: str, env: dict[str, str] | None = None, home: Path | None =
 def _run(argv: list[str], timeout: float = 15) -> subprocess.CompletedProcess | None:
     """Run a Codex CLI command: trimmed environment, home folder as the working
     folder (no project config from wherever the brain was started)."""
+    cwd = Path.home()
+    if sys.platform == "win32" and (not trusted_executable(argv[0]) or not _safe_owner(cwd)):
+        return None
     try:
         return subprocess.run(
             argv,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
             stdin=subprocess.DEVNULL,
             env=child_env(argv[0]),
-            cwd=str(Path.home()),
+            cwd=str(cwd),
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -482,6 +534,10 @@ class ProcessTransport(Transport):
         self._err_task: asyncio.Task | None = None
 
     async def start(self) -> None:
+        if sys.platform == "win32" and (
+            not trusted_executable(self.argv[0]) or not self.cwd or not _safe_owner(Path(self.cwd))
+        ):
+            raise ProviderError("Codex executable or working directory could not be verified by Windows ACLs")
         try:
             self.proc = await asyncio.create_subprocess_exec(
                 *self.argv,
