@@ -104,6 +104,12 @@ partial class Desktop {
         Require(Chat().Contains("Merhaba, ekranda ne var?")&&Chat().Contains("çevrimdışı örnek"),"question and answer remembered");
         Require(!Find<FrameworkElement>("Notice").IsVisible||Label("NoticeText").Text=="","no error");
         Require(overlay.Caption.IsVisible,"answer written on the screen");
+        // A long message stays long enough to read once it has finished typing.
+        var essay=string.Concat(Enumerable.Repeat("Uzun bir yanıt cümlesi okunabilmeli. ",8));
+        overlay.Say(essay,Below());
+        await Until(()=>!overlay.Caption.Typing,20000);
+        await Task.Delay(Caption.ReadMs(essay)-3000);
+        Require(overlay.Caption.IsVisible&&overlay.Caption.Opacity>0,"long message still readable ("+essay.Length+" chars, "+Caption.ReadMs(essay)/1000+" s after typing)");
         ShotOf(overlay.Caption,"caption");
         // The agent cursor glides between targets at the display's frame rate.
         overlay.Cursor.Appear(Dock());

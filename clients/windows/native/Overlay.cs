@@ -165,14 +165,19 @@ class Caption : Window {
         pill.BeginAnimation(OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(140)));
         clock.Restart();
         if(!typing){typing=true;CompositionTarget.Rendering+=Type;}
-        expiry=Data.Later((int)Math.Min(16000,4000+70*full.Length),Fade);
     }
+    /// How long a finished message stays: time to read it at about 12 characters a second.
+    /// The clock starts only once the last character is on screen.
+    public static int ReadMs(string text)=>(int)Math.Min(90000,4000+80.0*text.Length);
+    public bool Typing=>typing;
     // About 70 characters a second, one step per display frame.
     void Type(object s,EventArgs e){
         int target=Math.Min(full.Length,(int)(clock.Elapsed.TotalSeconds*70)+1);
         if(target!=shown){shown=target;words.Text=full.Substring(0,shown);}
         if(shown<full.Length)return;
         CompositionTarget.Rendering-=Type; typing=false;
+        expiry?.Stop();
+        expiry=Data.Later(ReadMs(full),Fade);
     }
     void Position(){
         var area=SystemParameters.WorkArea;
