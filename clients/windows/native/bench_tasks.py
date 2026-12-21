@@ -13,6 +13,7 @@ TASKS = [
     "Hesap Makinesi'ni kapat",
     "Not Defteri'ni kaydetmeden kapat",
 ]
+TASKS = sys.argv[1:] or TASKS
 env = dict(os.environ, PYTHONPATH=os.path.join(HERE, "..", "..", "..", "src"), FREEFALL_TRACE="1")
 history = []
 for i, task in enumerate(TASKS):

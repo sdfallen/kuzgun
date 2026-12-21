@@ -299,12 +299,14 @@ def _wait(test, timeout_s: float) -> bool:
 
 
 def _new_front(before: set[int], want: str, exe_hint: str):
-    """The window in front once it belongs to what was opened."""
+    """The window in front once it belongs to what was opened. `before` holds
+    the window that was in front at the start too (it can be a dialog, which
+    windows() leaves out): that one is never the opened app."""
     front = foreground()
-    if not front:
+    if not front or front in before:
         return None
     title, exe = _title(front), _exe(_pid(front))
-    if _matches(want, exe_hint, title, exe) or (front not in before and exe != "freefall.exe" and title):
+    if _matches(want, exe_hint, title, exe) or (exe != "freefall.exe" and title):
         return front, title
     return None
 
@@ -376,7 +378,7 @@ def open_target(text: str) -> tuple[str, str, int | None]:
         path = os.path.join(os.path.expanduser("~"), folder)
     if os.path.isabs(path) and os.path.exists(path):
         kind = "folder" if os.path.isdir(path) else "file"
-        before = {w[0] for w in windows()}
+        before = {w[0] for w in windows()} | {foreground()}
         os.startfile(path)
         name = os.path.basename(path.rstrip("\\/")) or path
         hit = _wait_for(before, fold(name), "", OPEN_WAIT_S)
@@ -396,7 +398,7 @@ def open_target(text: str) -> tuple[str, str, int | None]:
         if bring_front(hwnd):
             return "app", title, hwnd
         raise OpenError(f'"{title}" is open but Windows did not let it come to the front; click its window')
-    before = {w[0] for w in windows()}
+    before = {w[0] for w in windows()} | {foreground()}
     try:
         if app_id:
             os.startfile("shell:AppsFolder\\" + app_id)

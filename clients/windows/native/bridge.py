@@ -173,7 +173,6 @@ async def run(req, prepared=None):
         # (hwnd, name, asked) of the window the last `open` brought to the
         # front: keys go there or nowhere, until a click picks another place.
         target = None
-        reclosed = None  # the app a line tried to reopen after this task closed it
 
         def __init__(self, *a, **k):
             super().__init__(*a, **k)
@@ -228,10 +227,14 @@ async def run(req, prepared=None):
                 res.error = "stopped by kill switch"
                 return res
             asked = cmd.args["text"]
-            if winapps.fold(asked) in self.closed and not await asyncio.to_thread(winapps.is_open, asked):
-                # Reopening what this task closed: the close is what was asked. End here, done.
-                self.reclosed = asked
-                res.error = f'"{asked}" was closed in this task and stays closed'
+            key = winapps.fold(asked)
+            if key in self.closed and not await asyncio.to_thread(winapps.is_open, asked):
+                # Reopening what this task closed: a quick model read the closing
+                # window as still open. Say so once; a second open is meant.
+                self.closed.discard(key)
+                res.error = (f'not opened: you closed "{asked}" in this task and it is closed now. If the '
+                             f'request was to close it, write done; open it again only if the user asked '
+                             f'to reopen it. ' + SOFT)
                 return res
             try:
                 kind, name, hwnd = await asyncio.to_thread(winapps.open_target, asked)
@@ -312,14 +315,13 @@ async def run(req, prepared=None):
                 executing.cancel()
                 break
             await asyncio.sleep(.04)
-        if stop.stopped and executor.reclosed:
-            emit("end", status="done", text=f"{executor.reclosed} kapatıldı.")
-        elif stop.stopped:
+        if stop.stopped:
             emit("end", status="stopped", text=stop.reason)
         else:
             status, text = outcome(executing.result(), brain.said)
             emit("end", status=status, text=text)
     finally:
+        trace(f"run: user input events={monitor.user_events} takeovers={monitor.user_takeovers}")
         executor.release_all()
         capture.stop()
         monitor.stop()
