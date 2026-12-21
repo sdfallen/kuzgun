@@ -319,6 +319,9 @@ def system_prompt(
         el = (GUIDE_ELEMENT_PROMPT + (DRAW_ELEMENT_PROMPT if draw else "")) if elements else ""
         return prompt + el + seen + _language_hint(language)
     el = (ELEMENT_PROMPT + (DRAW_ELEMENT_PROMPT if draw else "")) if elements else ""
+    if windows_open:  # one prompt for turns with and without a list
+        el = el.replace("(this turn lists the app's accessibility elements as #N)",
+                        "(only on a turn whose context lists the app's elements as #N)")
     return prompt + el + (POINT_PROMPT if pointer else "") + seen + _language_hint(language)
 
 

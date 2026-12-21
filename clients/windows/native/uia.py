@@ -11,6 +11,7 @@ import asyncio
 import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -21,7 +22,7 @@ from freefall.act.mapping import Mapping
 from freefall.elements import ElementStore, parse_table
 
 EXE = "freefall-uia.exe"
-READ_S = 0.25  # per turn; the model waits for it
+READ_S = 0.4  # per turn; the model waits for it (a file dialog takes about 0.3)
 CHECK_S = 0.2  # per element line, just before its click
 MAX_LISTED = 80  # each line is prompt tokens, and tokens are latency
 ROLES = {"Edit": "textfield", "Hyperlink": "link", "ComboBox": "combobox", "SplitButton": "button"}
@@ -132,9 +133,16 @@ def _to_frame(mapping: Mapping, x: int, y: int, w: int, h: int):
     return fx, fy, max(1, fr - fx + 1), max(1, fb - fy + 1)
 
 
-def elements(reply: dict, mapping: Mapping, dialog: bool) -> list[dict]:
-    """The helper's reply as `ax.elements` entries in frame pixels."""
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"\w+", winapps.fold(text)))
+
+
+def elements(reply: dict, mapping: Mapping, dialog: bool, task: str = "") -> list[dict]:
+    """The helper's reply as `ax.elements` entries in frame pixels. On a
+    crowded page the controls named like the request come first, so the cap
+    never cuts the one the user asked for."""
     out, seen = [], set()
+    asked = _words(task)
     for e in reply.get("els") or []:
         role = ROLES.get(e.get("role"), str(e.get("role", "")).lower())
         name = _clean(e.get("name"))
@@ -144,18 +152,18 @@ def elements(reply: dict, mapping: Mapping, dialog: bool) -> list[dict]:
         if rect is None or (role, name, rect) in seen:
             continue
         seen.add((role, name, rect))
-        el = dict(n=len(out) + 1, role=role, x=rect[0], y=rect[1], w=rect[2], h=rect[3])
+        el = dict(role=role, x=rect[0], y=rect[1], w=rect[2], h=rect[3])
         if name:
             el["title"] = name
         if dialog:
             el["layer"] = "dialog"
         out.append(el)
-        if len(out) >= MAX_LISTED:
-            break
-    return out
+    if len(out) > MAX_LISTED:
+        out.sort(key=lambda el: -len(asked & _words(el.get("title", ""))))  # stable: ties keep their order
+    return [dict(el, n=n) for n, el in enumerate(out[:MAX_LISTED], 1)]
 
 
-def read_table(mapping: Mapping, seq: int):
+def read_table(mapping: Mapping, seq: int, task: str = ""):
     hwnd = _front()
     if hwnd is None:
         return None
@@ -164,7 +172,7 @@ def read_table(mapping: Mapping, seq: int):
         return None
     buf = winapps.ctypes.create_unicode_buffer(64)
     winapps.user32.GetClassNameW(hwnd, buf, 64)
-    els = elements(reply, mapping, dialog=buf.value == "#32770")
+    els = elements(reply, mapping, dialog=buf.value == "#32770", task=task)
     if not els:
         return None
     return parse_table(dict(table=f"uia{reply['id']}", frame_seq=seq,
@@ -186,8 +194,9 @@ def still_there(el: dict, gx: float, gy: float) -> bool:
 class LiveElements(ElementStore):
     """Reads the table for the frame a turn plans on, when the turn starts."""
 
-    def __init__(self, ring):
+    def __init__(self, ring, task=""):
         super().__init__()
+        self.task = task
         self.ring = ring
 
     async def wait_for(self, seq, width, height, timeout=0.3):
@@ -195,7 +204,7 @@ class LiveElements(ElementStore):
         if not frames or (frames[-1].width, frames[-1].height) != (width, height):
             return None
         t = time.perf_counter()
-        table = await asyncio.to_thread(read_table, Mapping.for_frame(frames[-1]), seq)
+        table = await asyncio.to_thread(read_table, Mapping.for_frame(frames[-1]), seq, self.task)
         if os.environ.get("FREEFALL_TRACE"):
             print(f"{time.perf_counter():.3f}   elements: {len(table) if table else 0} "
                   f"in {(time.perf_counter() - t) * 1000:.0f} ms", file=sys.stderr, flush=True)

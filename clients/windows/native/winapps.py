@@ -65,6 +65,7 @@ OPEN_WAIT_S = 6.0      # a cold app start (Store apps take ~2-4 s here)
 SWITCH_WAIT_S = 1.5
 READY_WAIT_S = 3.0     # a Store app's content shows ~0.7 s after its frame here
 POLL_S = 0.05
+BEHIND_S = 0.4          # an app normally takes the front this soon after its window shows
 
 URL = re.compile(r"^(https?://|www\.|mailto:|ms-settings:)", re.I)
 
@@ -415,10 +416,18 @@ def open_target(text: str) -> tuple[str, str, int | None]:
 
 
 def _wait_for(before: set[int], want: str, exe_hint: str, timeout_s: float):
-    found = []
+    found, seen = [], {}
 
     def test():
         hit = _new_front(before, want, exe_hint)
+        if not hit:
+            # Its window is there but Windows kept it behind (focus-stealing
+            # prevention): bring it forward now, not when the time is up.
+            for hwnd, title, exe, _ in windows():
+                if hwnd not in before and _matches(want, exe_hint, title, exe):
+                    if time.monotonic() - seen.setdefault(hwnd, time.monotonic()) > BEHIND_S and bring_front(hwnd, .3):
+                        hit = hwnd, title
+                    break
         if hit:
             found.append(hit)
         return bool(hit)

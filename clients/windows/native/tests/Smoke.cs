@@ -131,6 +131,17 @@ partial class Desktop {
         await Task.Delay(300);Shot("notice");
         HideNotice();ClearChat();await Task.Delay(300);
 
+        // Push-to-talk after the key is let go, on the real engine; the microphone stays closed.
+        foreach(var words in new[]{"","saat kaç"}){
+            await Until(()=>child==null&&spare!=null);
+            child=spare;spare=null;op="mic";Refresh();
+            Event(new Map{{"event","transcript"},{"text",words}});
+            Require(words==""?!Running:Running&&Label("WorkTitle").Text=="“saat kaç”",words==""?"silence starts nothing":"spoken words start the task");
+            await Until(()=>child==null);
+        }
+        Require(Chat().Contains("Freefall: Saat "),"spoken task answered by the same engine");
+        HideNotice();ClearChat();await Task.Delay(300);
+
         if(args.Length<2||args[1]!="drive")return;
         // Live: the composer gives focus back to the test window, and the model types into it.
         int pid=int.Parse(args[0]);

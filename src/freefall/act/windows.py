@@ -33,6 +33,7 @@ KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
 
 WHEEL_DELTA = 120
+LINES_PER_NOTCH = 3
 
 SM_XVIRTUALSCREEN = 76
 SM_YVIRTUALSCREEN = 77
@@ -250,10 +251,15 @@ class WindowsBackend:
                 # OSEvent scroll deltas are CGEvent line units: vertical negative
                 # = down (Windows wheel negative = down), horizontal positive =
                 # left (Windows HWHEEL positive = right).
-                if e.dy:
-                    inputs.append(_mouse_input(MOUSEEVENTF_WHEEL, data=e.dy * WHEEL_DELTA))
-                if e.dx:
-                    inputs.append(_mouse_input(MOUSEEVENTF_HWHEEL, data=-e.dx * WHEEL_DELTA))
+                # One notch is three lines, and a real wheel sends one notch per
+                # event: Chrome moves at most about a page for one event,
+                # however large its delta.
+                for flag, lines in ((MOUSEEVENTF_WHEEL, e.dy), (MOUSEEVENTF_HWHEEL, -e.dx)):
+                    left = lines * WHEEL_DELTA // LINES_PER_NOTCH
+                    while left:
+                        step = max(-WHEEL_DELTA, min(WHEEL_DELTA, left))
+                        inputs.append(_mouse_input(flag, data=step))
+                        left -= step
             self._dispatch(inputs)
             return
         if e.kind in {"key_down", "key_up"}:

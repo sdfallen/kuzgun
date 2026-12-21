@@ -183,8 +183,9 @@ partial class Desktop {
         if(composer.IsVisible&&composer.IsActive&&!Running)Disappear();else Appear();
     }
 
-    void Submit(string text=null){
-        if(child!=null)return;
+    /// spoken: the words came from this engine's microphone; it runs them too.
+    void Submit(string text=null,bool spoken=false){
+        if(child!=null&&!spoken)return;
         text=(text??Draft.Text).Trim();
         if(text=="")return;
         lastTask=text;answered=false;
@@ -194,10 +195,13 @@ partial class Desktop {
         Say("user",text);
         Draft.Clear();
         Sweep();
-        SetRunning(true,"Ekrana bakıyor…");
+        if(spoken)op="run"; // before the working view: it reads Running
+        SetRunning(true,spoken?"“"+text+"”":"Ekrana bakıyor…");
         overlay.Cursor.Appear(Dock());
         Yield();
-        Start("run",new{op="run",text=context+text,model=Model});
+        var request=new{op="run",text=context+text,model=Model,spoken};
+        if(spoken){started=false;Write(request);Limit(child);}
+        else Start("run",request);
     }
     void Sweep(){
         var glow=Find<Border>("Glow");var shift=Find<TranslateTransform>("GlowShift");

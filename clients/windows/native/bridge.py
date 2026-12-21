@@ -36,6 +36,19 @@ ONE_REPLY = ("Do the whole obvious sequence in one reply: open \"App\" then the 
              "then press alt+f4 (keys reach it surely; small title-bar buttons are easy to miss), and "
              "answer a save dialog in the next reply. Write done only after the lines that did the request "
              "were sent; never report something as done that you did not do in this task.")
+SAVE = ('To save a new file, send these four lines in this order, all in one reply (the first opens the save dialog; '
+        'without it the path is typed into the text):\n'
+        'press ctrl+s\nwait 1000\ntype "%USERPROFILE%\\\\Documents\\\\name.txt"\npress return\n'
+        "Desktop and Downloads work the same way. Do not click through folders.")
+FIND = ("In a browser, to reach something that is not on the screen but whose text you know, do not scroll step by "
+        "step: press ctrl+f, type \"its text\", press return, press escape, and click it in the next reply. "
+        "To search on a site, open its results address directly "
+        "(open \"https://www.youtube.com/results?search_query=...\").")
+CONTROLS = ("When the context lists elements, use press #N and type #N for every control in the list, never its "
+            "pixel coordinates. For a dropdown (combobox): press #N, type the option's name, press return.")
+SPOKEN = ("The request was spoken and written down by a small offline recognizer: words may be misheard, split or "
+          "joined (\"yenibiris ekmeği acı\" is \"yeni bir sekme aç\"). Read it aloud in your head and do what the "
+          "user most likely said, given the screen.")
 SOFT = "The rest of that turn was skipped."
 STAY_DONE = ("When the screen already shows the request fulfilled (for example the app you were asked to "
              "close is gone), reply done at once. Never undo a step you already took: do not reopen an app "
@@ -116,6 +129,7 @@ async def prepare(model):
     system_prompt("pixels", language="tr", platform="windows", windows_open=True)
     import winapps
     winapps.warm()  # the Start-menu app list, for open "Name"
+    import quick  # noqa: F401
     import uia
     await asyncio.to_thread(uia.warm)  # the UI Automation reader, for the element table
     # One throwaway grab warms the capture path (GDI, PIL codecs): it stays in memory and is dropped.
@@ -148,14 +162,55 @@ async def prepare(model):
     return decider, provider
 
 
+CONTEXT_END = "Yeni istek: "  # Desktop.Context(): the last chat lines, then the request
+
+
+def asked(task):
+    """The request alone, without the chat lines sent before it."""
+    return task.rsplit(CONTEXT_END, 1)[-1]
+
+
+async def instant(task):
+    """A whole known phrase done without a model (quick.py); True when it was."""
+    import quick
+    action = await asyncio.to_thread(quick.match, asked(task))
+    if not action:
+        return False
+    from freefall.act.backend import make_input_backend
+    from freefall.act.executor import Executor
+    from freefall.clock import SessionClock
+    from freefall.commands import parse_line
+    executor = Executor(make_input_backend(True), SessionClock(), live=True)
+
+    def press(keys):
+        return asyncio.run(executor.execute(parse_line("press " + keys), None)).injected
+    try:
+        say = await asyncio.to_thread(action, press)
+    except OSError as exc:
+        trace(f"instant: {exc}")
+        say = None  # the model can still try
+    if say:
+        emit("end", status="done", text=say)
+    return bool(say)
+
+
+async def close_providers():
+    """Graceful exits: a killed Claude CLI would leave its session behind."""
+    from freefall.providers import chatgpt, claude_cli
+    await chatgpt.close_all()
+    await claude_cli.close_all()
+
+
 async def run(req, prepared=None):
     trace("run: request")
     task, model = validate(req)
+    if await instant(task):
+        return
     decider, provider = prepared or await prepare(model)
     from freefall.act.backend import make_input_backend
     from freefall.act.executor import ExecResult, Executor, INPUT_VERBS
     from freefall.act.mapping import Mapping
-    from freefall.commands import ELEMENT_VERBS, Command, element_describe, quote
+    from freefall.commands import ELEMENT_VERBS, MUTATING, Command, element_describe, quote
     import uia
     from freefall.brain.loop import chord_keys, global_shortcut
     import winapps
@@ -178,6 +233,9 @@ async def run(req, prepared=None):
         # (hwnd, name, asked) of the window the last `open` brought to the
         # front: keys go there or nowhere, until a click picks another place.
         target = None
+        # The frame of the reply that opened a link: its later lines were
+        # written for the page before.
+        link_seq = None
 
         def __init__(self, *a, **k):
             super().__init__(*a, **k)
@@ -186,8 +244,15 @@ async def run(req, prepared=None):
             self.closed = set()
 
         async def execute(self, cmd, frame):
+            if frame is not None and frame.seq == self.link_seq and cmd.verb in MUTATING:
+                res = ExecResult(cmd)
+                res.error = "not sent: the link you opened is still loading; act on it in the next reply. " + SOFT
+                return res
             if cmd.verb == "open":
-                return await self.open(cmd)
+                res = await self.open(cmd)
+                if res.injected and res.opened_kind == "url" and frame is not None:
+                    self.link_seq = frame.seq
+                return res
             if cmd.verb in ELEMENT_VERBS:
                 return await self.element(cmd, frame)
             if cmd.verb == "press" and chord_keys(cmd.args["keys"]) == {"option", "f4"} and (
@@ -314,7 +379,7 @@ async def run(req, prepared=None):
     executor = DesktopExecutor(make_input_backend(True), clock, stop, live=True)
     gate = SafetyGate(decider, confirm=approve, live=True, confirmations=False, platform="windows")
     brain = DesktopBrain(provider=provider, decider=decider, ring=ring, executor=executor, gate=gate,
-                  clock=clock, killswitch=stop, printer=trace, elements=uia.LiveElements(ring),
+                  clock=clock, killswitch=stop, printer=trace, elements=uia.LiveElements(ring, asked(task)),
                   config=BrainConfig(max_turns=40, max_seconds=600, dry_run=False, verify_done=False,
                                      stop_at_done=True, windows_open=True,
                                      language="tr", platform="windows"))
@@ -322,6 +387,11 @@ async def run(req, prepared=None):
     brain.hints.append(STAY_DONE)
     brain.hints.append(BRIEF)
     brain.hints.append(ONE_REPLY)
+    brain.hints.append(SAVE)
+    brain.hints.append(FIND)
+    brain.hints.append(CONTROLS)
+    if req.get("spoken"):
+        brain.hints.append(SPOKEN)
     # A near-live feed: the brain sees an action's effect within a fifth of a second.
     capture = Capturer(make_backend(), display, clock, ring, fps=FPS, max_edge=1280,
                        on_capture_lost=lambda: stop.trigger("Görüntü kaybedildi."))
@@ -361,9 +431,7 @@ async def run(req, prepared=None):
         if executing:
             await asyncio.gather(executing, return_exceptions=True)
         brain.tasks.close()
-        await chatgpt.close_all()
-        from freefall.providers import claude_cli
-        await claude_cli.close_all()
+        await close_providers()
 
 
 def main():
@@ -374,16 +442,22 @@ def main():
             model = validate(dict(text="-", model=req.get("model", "")))[1]
             prepared = await prepare(model)
             emit("warm")
-            line = await asyncio.to_thread(sys.stdin.buffer.raw.readline, 65536)
-            task = json.loads(line) if line.strip() else {}
-            if task.get("op") == "run" and validate(task)[1] == model:
-                await run(task, prepared)
+            try:
+                while True:
+                    line = await asyncio.to_thread(sys.stdin.buffer.raw.readline, 65536)
+                    task = json.loads(line) if line.strip() else {}
+                    if task.get("op") != "mic":
+                        break
+                    # Spoken: the words go to the app, which sends them back as the task.
+                    from speech import listen as hear
+                    await asyncio.to_thread(hear, emit)
+                if task.get("op") == "run" and validate(task)[1] == model:
+                    await run(task, prepared)
+            finally:
+                await close_providers()
         asyncio.run(warm())
     elif req["op"] == "account":
         emit("account", status=account())
-    elif req["op"] == "mic":
-        from speech import listen as hear
-        hear(emit)
     elif req["op"] == "run":
         asyncio.run(run(req))
     else:

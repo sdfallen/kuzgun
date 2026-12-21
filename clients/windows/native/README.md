@@ -10,14 +10,20 @@ Freefall ekranın üstünde tek bir yazı hapı olarak durur. Ctrl+Alt+F hapı a
 2. Yazdığın soru hapın altındaki mini sohbette görünür, yanıt hemen altına yazılır. Yanıtlar seçilip kopyalanabilir.
 3. Görevler sorulmadan, onay beklenmeden ana ekranda gerçek fare ve klavye girdisiyle hemen uygulanır. Hap, görev sürerken çalıştığı adımı gösterir ve odağı alttaki pencereye bırakır. Tıklanan noktada mavi bir halka belirir.
 4. Durdurmak için hızlıca iki kez Esc, haptaki kare düğme veya tepsi menüsündeki Durdur.
-5. Mikrofon düğmesini ya da Ctrl+Alt+Boşluk'u basılı tut ve konuş (yerel Türkçe Vosk). Bırakınca metin hapa yazılır.
+5. Mikrofon düğmesini ya da Ctrl+Alt+Boşluk'u basılı tut ve konuş (yerel Türkçe Vosk). Bırakınca istek hemen gönderilir.
 6. Sağ tık menüsü: model (hesap varsayılanı, özel Codex model kimliği, çevrimdışı örnek), bas-konuş, bağlantı denetimi, sohbeti temizle, çıkış.
 
 Planlayıcı modeli sağ tık menüsünden seçilir. Varsayılan en hızlısı olan Claude Haiku 5.5'tir; Claude Sonnet 5.5 de kullanıcının kendi Claude Code CLI'ı (`claude`, Claude aboneliği) üzerinden çalışır. GPT-6.1 Terra ve özel modeller Codex CLI (ChatGPT planı) üzerinden gider. Bir sonraki turun CLI süreci önceden başlatılıp hazırda bekletilir; CLI, Claude Code oturumlarından arındırılmış bir ortamla ve oturum kaydı tutmadan çalışır.
 
 Uygulamaları Başlat menüsünde aramadan, adıyla açar veya zaten açık penceresini öne getirir (`open "Not Defteri"`, `winapps.py`); pencere girdi alır hale gelmeden yazmaz, odak başka pencereye kaçarsa tuşları göndermez, kapattığı uygulamayı yeniden açmaz. Gerçek görev ölçümü (`bench_tasks.py`, 7 görev, Haiku): hepsi tamamlandı, çoğu tek turda, 1,1–6 sn.
 
-Her turda öndeki pencerenin tıklanabilir öğeleri (düğme, menü, bağlantı, metin alanı) UI Automation ile okunup modele numaralı liste olarak verilir (`uia.py`, `uia/Uia.cs` → `freefall-uia.exe`); model koordinat tahmin etmek yerine `press #4` veya `type #7 "..."` yazabilir. Okuma 20–90 ms sürer, 250 ms'yi aşarsa o tur yalnızca ekran görüntüsüyle devam eder. Tıklamadan hemen önce öğenin hâlâ aynı yerde olduğu denetlenir.
+Her turda öndeki pencerenin tıklanabilir öğeleri (düğme, menü, bağlantı, metin alanı) UI Automation ile okunup modele numaralı liste olarak verilir (`uia.py`, `uia/Uia.cs` → `freefall-uia.exe`); model koordinat tahmin etmek yerine `press #4` veya `type #7 "..."` yazabilir. Okuma 20–90 ms sürer, 400 ms'yi aşarsa o tur yalnızca ekran görüntüsüyle devam eder. Tıklamadan hemen önce öğenin hâlâ aynı yerde olduğu denetlenir. Kalabalık sayfada istekte adı geçen öğeler listenin başına alınır.
+
+Kısa ve bilinen istekler ekran görüntüsü ve model olmadan hemen yapılır (`quick.py`): sesi aç/kıs/kapat ya da "sesi yüzde 40 yap", müziği durdur/devam ettir, sonraki şarkı, bir uygulamayı aç/kapat, yeni sekme, sekmeyi kapat, geri dön, sayfayı yenile, masaüstünü göster, ekran görüntüsü al, saat kaç. Yalnızca bütün cümle eşleşirse; gerisi modele gider.
+
+Bas-konuş: kısayolu basılı tut, konuş, bırak; istek kendiliğinden gönderilir. Konuşma, hazır bekleyen motorda çevrimdışı ve söylenirken çözülür. Küçük Türkçe model uzun cümlelerde yanılabilir; planlayıcıya isteğin sesle geldiği söylenir.
+
+Ölçümler: `bench_browser.py` (ayrı bir Chrome profilinde 12 tarayıcı ve çok uygulamalı görev, sonuç Chrome'dan ve diskten denetlenir), `bench_voice.py <engine>` (Windows'un Türkçe sesiyle, mikrofonsuz).
 
 Enter'dan ilk fare/klavye eylemine ölçülen süre (boş test penceresine yazma, `bench_speed.py`): Claude Haiku 1,1–1,3 sn, Claude Sonnet 2,0–2,3 sn, GPT-6.1 Terra 2,7–4,2 sn. Antigravity (`agy`) denendi: akış girdisi görüntü kabul etmiyor ve ısınmış süreçte bile ilk kelime ~6,4 sn sürüyor, bu yüzden eklenmedi. Gemini CLI bireysel hesapları artık kabul etmiyor. Bağlantı kurulamazsa hapın altında **Tekrar dene** düğmeli bir bildirim çıkar.
 

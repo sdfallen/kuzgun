@@ -1,0 +1,243 @@
+"""Real browser and multi-app tasks in a throwaway Chrome profile, judged by what
+Chrome and the disk hold afterwards, not by what the model says.
+
+    python bench_browser.py [name ...]     (no names: all)
+    FREEFALL_BENCH_MODEL=gpt-6.1-terra     another planner
+
+The user's own Chrome windows are hidden from the engine (host()), so a task
+cannot reach or close them.
+"""
+import functools
+import http.server
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(tempfile.gettempdir(), "freefall-bench")
+CHROME = os.path.join(os.environ["ProgramFiles"], "Google", "Chrome", "Application", "chrome.exe")
+MODEL = os.environ.get("FREEFALL_BENCH_MODEL", "claude-cli:claude-haiku-5-5")
+PORT, WEB = 9333, 8765
+SAVED = os.path.join(os.path.expanduser("~"), "Documents", "freefall-deneme.txt")
+
+
+def chrome_args(profile, *more):
+    return [CHROME, f"--user-data-dir={profile}", f"--remote-debugging-port={PORT}", "--no-first-run",
+            "--no-default-browser-check", "--disable-sync", "--lang=tr", *more]
+
+
+def host():
+    """bridge.py, with the user's Chrome out of sight and links sent to the test profile."""
+    sys.path.insert(0, HERE)
+    import runpy
+    import winapps
+    hidden = set(json.loads(os.environ["BENCH_HIDDEN"]))
+    windows, startfile = winapps.windows, os.startfile
+    winapps.windows = lambda: [w for w in windows() if w[0] not in hidden]
+
+    def start(path, *a):
+        if re.match(r"https?://", path, re.I) or path.lower().endswith("\\chrome"):
+            subprocess.Popen(chrome_args(os.environ["BENCH_PROFILE"], *([path] if "://" in path else [])))
+        else:
+            startfile(path, *a)
+    os.startfile = start
+    sys.argv = ["bridge.py"]
+    runpy.run_path(os.path.join(HERE, "bridge.py"), run_name="__main__")
+
+
+PAGES = {
+    "form": """<title>Kayıt formu</title><h1>Kayıt formu</h1><form onsubmit="event.preventDefault();
+document.title='SONUC '+[ad.value,sehir.value,haber.checked?'haber':'habersiz'].join('|');msg.textContent='Kaydedildi'">
+<p><label>Ad soyad <input id=ad></label><p><label>Şehir <select id=sehir><option>Seçin<option>İstanbul<option>Ankara
+<option>İzmir</select></label><p><label><input type=checkbox id=haber checked> Haber bülteni istiyorum</label>
+<p><button>Kaydet</button></form><p id=msg></p>""",
+    "list": """<title>Ürünler</title><h1>Ürünler</h1><script>for(let i=1;i<=150;i++)document.write(
+`<p style="height:46px">Ürün ${i} <button aria-label="Ürün ${i} sepete ekle" onclick="document.title='SEPET ${i}';this.textContent='Eklendi'">
+Sepete ekle</button></p>`)</script>""",
+    "crowd": """<title>Pano</title><h1>Pano</h1><script>for(let i=1;i<=180;i++)document.write(
+`<button style="width:84px;height:30px;margin:2px" onclick="document.title='BASILDI ${i}';this.style.background='gold'">Öğe ${i}</button>`)</script>""",
+    "text": """<title>Duyuru</title><h1>Duyuru</h1><p>Toplantı 14 Mart Cuma günü saat 15.30'da, B-204 numaralı
+salonda yapılacaktır.</p>""",
+    "two": """<title>İkinci sayfa</title><h1>İkinci sayfa</h1><p>Bu ikinci sayfadır.</p>""",
+}
+
+
+class Pages(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = PAGES.get(self.path.strip("/"))
+        self.send_response(200 if body else 404)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(("<!doctype html><html lang=tr><body style='font:18px sans-serif'>" + (body or "")).encode())
+
+    def log_message(self, *a):
+        pass
+
+
+def cdp(path, method="GET"):
+    req = urllib.request.Request(f"http://127.0.0.1:{PORT}/json/{path}", method=method)
+    with urllib.request.urlopen(req, timeout=5) as r:
+        data = r.read()
+    try:
+        return json.loads(data)
+    except ValueError:
+        return data.decode()
+
+
+def tabs():
+    try:
+        return [t for t in cdp("list") if t["type"] == "page"]
+    except OSError:
+        return []
+
+
+def seen(*needles):
+    """A tab whose title or decoded address holds every needle."""
+    import winapps
+    for t in tabs():
+        text = winapps.fold(t["title"] + " " + urllib.parse.unquote_plus(t["url"]))
+        if all(winapps.fold(n) in text for n in needles):
+            return True
+    return False
+
+
+def saved_text():
+    try:
+        data = open(SAVED, "rb").read()
+    except OSError:
+        return ""
+    return data.decode("utf-16" if data[:2] == b"\xff\xfe" else "utf-8", "replace")
+
+
+local = f"http://127.0.0.1:{WEB}/"
+# name, start page, request, check(said)
+TASKS = [
+    ("wiki", "about:blank", "Vikipedi'de Ankara maddesini aç", lambda s: seen("wikipedia.org", "ankara")),
+    ("arama", local + "two", "yeni sekmede İzmir hava durumu ara",
+     lambda s: seen("izmir", "hava") and seen("/two")),
+    ("youtube", "about:blank", "YouTube'da lofi müzik ara", lambda s: seen("youtube.com", "lofi")),
+    ("form", local + "form", "formu doldur: ad Ali Veli, şehir Ankara, haber bülteni istemiyorum. Sonra kaydet",
+     lambda s: seen("SONUC Ali Veli|Ankara|habersiz")),
+    ("kaydir", local + "list", "Ürün 90'ı sepete ekle", lambda s: seen("SEPET 90")),
+    ("kalabalik", local + "crowd", "Öğe 137'ye tıkla", lambda s: seen("BASILDI 137")),
+    ("oku", local + "text", "toplantı ne zaman ve nerede?", lambda s: "204" in s and "14" in s),
+    ("sekme", local + "text", "bu sekmeyi kapat", lambda s: not seen("/text")),
+    ("uzun", local + "text",
+     "bu sayfadaki toplantı saatini ve salonunu Not Defteri'ne yaz ve Belgeler klasörüne freefall-deneme.txt adıyla kaydet",
+     lambda s: "15" in saved_text() and "204" in saved_text()),
+    ("hesap", local + "text", "Hesap Makinesi'nde 48 çarpı 25'i hesapla, sonucu Not Defteri'ne yaz ve Belgeler "
+     "klasörüne freefall-deneme.txt adıyla kaydet", lambda s: "1200" in re.sub(r"[.\s]", "", saved_text())),
+    # What the offline recognizer really heard for "yeni bir sekme aç, sonra hava durumunu ara".
+    ("sesli", local + "two", "yenibiris ekmeği acı sonra hava durumları", lambda s: seen("hava durumu") and seen("/two")),
+    ("kapat", local + "text", "Chrome'u kapat", lambda s: not tabs()),
+]
+
+
+def close_test_apps(before):
+    """Notepad and Calculator windows this bench opened, without saving."""
+    import winapps
+    for hwnd, title, exe, pid in winapps.windows():
+        if hwnd in before:
+            continue
+        if exe == "notepad.exe":
+            subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+        elif title in ("Hesap Makinesi", "Calculator"):
+            winapps.user32.PostMessageW(hwnd, 0x10, 0, 0)
+
+
+def main():
+    import winapps
+    from freefall._win32 import ensure_dpi_aware
+    ensure_dpi_aware()
+    os.makedirs(OUT, exist_ok=True)
+    if os.path.exists(SAVED):
+        sys.exit(f"{SAVED} already exists; move it first")
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", WEB), Pages)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    before = {w[0] for w in winapps.windows()}
+    hidden = [w[0] for w in winapps.windows() if w[2] == "chrome.exe"]
+    profile = tempfile.mkdtemp(prefix="freefall-chrome-")
+    env = dict(os.environ, PYTHONPATH=os.path.join(HERE, "..", "..", "..", "src"), FREEFALL_TRACE="1",
+               BENCH_HIDDEN=json.dumps(hidden), BENCH_PROFILE=profile)
+    good = total = 0
+    try:
+        for name, page, task, check in TASKS:
+            if sys.argv[1:] and name not in sys.argv[1:]:
+                continue
+            old = [t["id"] for t in tabs()]
+            if old:
+                cdp("new?" + page, "PUT")
+                for t in old:
+                    cdp("close/" + t)
+            else:
+                subprocess.Popen(chrome_args(profile, "--start-maximized", page))
+            time.sleep(3)
+            mine = [w[0] for w in winapps.windows() if w[2] == "chrome.exe" and w[0] not in hidden]
+            trace = os.path.join(OUT, f"browser-{name}.txt")
+            log = open(trace, "w", encoding="utf-8")
+            b = subprocess.Popen([sys.executable, "-B", "-u", __file__, "--host"], cwd=HERE, env=env,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)
+            send = functools.partial(lambda o: (b.stdin.write((json.dumps(o) + "\n").encode()), b.stdin.flush()))
+            send(dict(op="warm", model=MODEL))
+            first = json.loads(b.stdout.readline())
+            assert first["event"] == "warm", first
+            time.sleep(2)
+            if not mine or not winapps.bring_front(mine[0], 2):
+                print(f"{name}: test Chrome is not in front, skipped", flush=True)
+                b.kill()
+                continue
+            t0 = time.perf_counter()
+            send(dict(op="run", text=task, model=MODEL, spoken=name == "sesli"))
+            steps, said, end, begun = [], [], ("", ""), None
+            for line in b.stdout:
+                e = json.loads(line)
+                if e["event"] == "step":
+                    begun = begun or time.perf_counter() - t0
+                    steps.append(e["text"])
+                elif e["event"] == "answer":
+                    said.append(e["text"])
+                elif e["event"] == "draw":
+                    said.append(str(e["args"].get("text") or ""))
+                elif e["event"] in ("end", "error"):
+                    end = (e.get("status", "error"), e.get("text", ""))
+                    break
+            took = time.perf_counter() - t0
+            b.stdin.close()
+            b.wait(30)
+            log.close()
+            ok, until = False, time.monotonic() + 6  # pages may still be loading
+            while not ok and time.monotonic() < until:
+                ok = bool(check(" ".join(said + [end[1]])))
+                time.sleep(.3)
+            turns = sum(" turn " in l and "frame #" in l for l in open(trace, encoding="utf-8", errors="replace"))
+            total, good = total + 1, good + ok
+            print(f"{'OK  ' if ok else 'FAIL'} {name:10} {took:5.1f}s first {begun or 0:4.1f}s turns {turns} "
+                  f"{end[0]}: {end[1]}\n       {steps}", flush=True)
+            if not ok:
+                print("       left:", [(t["title"], t["url"][:120]) for t in tabs()], repr(saved_text()[:200]), flush=True)
+            if os.path.exists(SAVED):
+                os.remove(SAVED)  # made by this bench: main() refuses to start when it exists
+            close_test_apps(before)
+        print(f"{good}/{total}")
+    finally:
+        try:
+            for t in tabs():
+                cdp("close/" + t["id"])
+        except OSError:
+            pass
+        close_test_apps(before)
+        server.shutdown()
+        time.sleep(2)
+        shutil.rmtree(profile, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    host() if sys.argv[1:] == ["--host"] else main()

@@ -86,15 +86,19 @@ partial class Desktop {
         op=operation;failed=false;started=false;
         Process p=null;
         try{
-            if(op=="run"&&spare!=null&&!spare.HasExited&&spareModel==Model){p=spare;spare=null;}
-            else p=Spawn();
+            if((op=="run"||op=="mic")&&spare!=null&&!spare.HasExited&&spareModel==Model){p=spare;spare=null;}
+            else{p=Spawn();if(op=="mic")Send(p,new{op="warm",model=Model});}
             child=p;Refresh();
             if(op=="account")Notice("Oturum denetleniyor…",Info);
             Write(request);
-            timeout=Data.Later(op=="run"?640000:45000,()=>{
-                if(child==p){Stop();Fail("Zaman sınırı doldu.");}
-            });
+            Limit(p);
         }catch(Exception ex){StopPipe();child=null;Fail(ex.Message);p?.Dispose();if(op=="run")SetRunning(false);}
+    }
+    void Limit(Process p){
+        timeout?.Stop();
+        timeout=Data.Later(op=="run"?640000:45000,()=>{
+            if(child==p){Stop();Fail("Zaman sınırı doldu.");}
+        });
     }
     void Finish(Process p){
         if(child!=p)return;
@@ -144,9 +148,8 @@ partial class Desktop {
             Listening(false);Label("Hint").Text="Metne dönüştürülüyor…";break;
         case "transcript":
             started=true;Label("Hint").Text="Bilgisayarı kontrol et";
-            if(string.IsNullOrWhiteSpace(text)){Notice("Konuşma anlaşılamadı. Tekrar dene.",Warn,ms:3500);return;}
-            Draft.Text=(Draft.Text+" "+text).Trim();
-            Draft.CaretIndex=Draft.Text.Length;Draft.Focus();break;
+            if(string.IsNullOrWhiteSpace(text)){Notice("Konuşma anlaşılamadı. Tekrar dene.",Warn,ms:3500);StopPipe();return;}
+            Submit((Draft.Text+" "+text).Trim(),spoken:true);break; // letting go of the key sends it
         case "ready":
             started=true;Label("WorkTitle").Text="Düşünüyor…";break;
         case "step":

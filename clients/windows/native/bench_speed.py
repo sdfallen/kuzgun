@@ -27,6 +27,11 @@ def fixture():
         if field:
             break
         time.sleep(.1)
+    # Never click or type into someone else's window: only once ours is in front.
+    import winapps
+    if not winapps.bring_front(h, 2):
+        ps.kill()
+        sys.exit("The test window could not come to the front; nothing was clicked or typed.")
     # Focus the field the way a user would: one real click.
     from freefall.act.backend import make_input_backend
     from freefall.act.events import OSEvent
@@ -61,8 +66,12 @@ def run(model, word):
     assert json.loads(bridge.stdout.readline())["event"] == "warm"
     # The user takes a few seconds to type the task; the engine finishes warming meanwhile.
     time.sleep(float(os.environ.get("BENCH_TYPING_S", "4")))
-    import win32gui as g
-    front = g.GetForegroundWindow() == h
+    import winapps
+    front = winapps.bring_front(h, 2)
+    if not front:
+        bridge.kill()
+        ps.kill()
+        sys.exit("The test window lost the front; nothing was typed.")
     t0 = time.perf_counter()
     print(f"{t0:.3f} ENTER", file=sys.stderr, flush=True)
     bridge.stdin.write((json.dumps(dict(op="run", text=TASK.format(word=word), model=model)) + "\n").encode())

@@ -1793,7 +1793,9 @@ class Brain:
         prompt = system_prompt(
             self.space,
             pointer=self.pointer is not None and not self.cfg.guide,
-            elements=bool(table),
+            # The Windows app keeps one system prompt for every turn: a planner
+            # process warmed with it is thrown away when the prompt changes.
+            elements=bool(table) or (self.cfg.windows_open and self.elements is not None),
             guide=self.cfg.guide,
             platform=self.cfg.platform,
             language=self.cfg.language,

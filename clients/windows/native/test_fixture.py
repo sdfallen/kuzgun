@@ -77,6 +77,8 @@ def test_windows_prompt_has_open():
     win = system_prompt("pixels", platform="windows", windows_open=True)
     assert 'open "Name"' not in plain and "Press win to open Start" in plain
     assert 'open "Name"' in win and "Press win to open Start" not in win
+    listed = system_prompt("pixels", platform="windows", windows_open=True, elements=True)
+    assert "only on a turn whose context lists" in listed and "this turn lists" not in listed
     assert system_prompt("pixels", platform="macos", windows_open=True) == system_prompt("pixels", platform="macos")
 
 
@@ -107,6 +109,33 @@ def test_uia_elements():
     assert table.lines()[0] == '#1 button "Kaydet" (in open dialog) @305,210'
     # The click lands on the control's centre on the screen.
     assert m.to_global(305, 210) == (-1949.0, 421.0)
+
+
+def test_uia_crowded_page_keeps_what_was_asked():
+    import uia
+    from freefall.act.mapping import Mapping
+    m = Mapping(1000, 1000, 0, 0, 1000, 1000)
+    reply = dict(els=[dict(role="Button", name=f"Öğe {i}", x=i, y=i, w=9, h=9) for i in range(1, 181)])
+    els = uia.elements(reply, m, dialog=False, task="Öğe 137'ye tıkla")
+    assert els[0]["title"] == "Öğe 137" and len(els) == uia.MAX_LISTED
+    assert [e["n"] for e in els] == list(range(1, uia.MAX_LISTED + 1))
+
+
+def test_quick_phrases():
+    import quick
+    apps = [("Not Defteri", "n"), ("Hesap Makinesi", "h"), ("Google Chrome", "c"), ("Spotify", "s"), ("Word", "w")]
+    for task in ("Sesi aç", "sesi biraz kıs", "Sessize al.", "sesi %40 yap", "sesi yüzde elli beşe getir",
+                 "lütfen sesi kapat", "sesi açar mısın?", "müziği durdur", "sonraki şarkı", "saat kaç?",
+                 "yeni sekme aç", "Sekmeyi kapat", "masaüstünü göster", "Not Defteri'ni aç", "not defterini aç",
+                 "chrome u aç", "Chrome'u kapat", "hesap makinesini kapat", "Spotify'ı açar mısın", "word aç",
+                 "indirilenleri aç", "spotify uygulamasını aç"):
+        assert quick.match(task, apps), task
+    # Anything more, or anything unknown, is the model's.
+    for task in ("Not Defteri'ni aç ve merhaba yaz", "YouTube'da lofi müzik aç", "müzik aç", "sesi yüzde 140 yap",
+                 "Hesap Makinesi'nde 12 çarpı 7", "ilk videoyu aç", "belgeleri kapat", "ışığı aç", "bu pencereyi kapat",
+                 "sesi kısık olan videoyu aç", "sayfada ne yazıyor", ""):
+        assert quick.match(task, apps) is None, task
+    assert [quick.number(w) for w in ("40", "kirk", "doksan dokuz", "yuz", "101", "bes elli")] == [40, 40, 99, 100, None, None]
 
 
 def test_uia_stale_check():
