@@ -17,6 +17,8 @@ Planlayıcı modeli sağ tık menüsünden seçilir. Varsayılan en hızlısı o
 
 Uygulamaları Başlat menüsünde aramadan, adıyla açar veya zaten açık penceresini öne getirir (`open "Not Defteri"`, `winapps.py`); pencere girdi alır hale gelmeden yazmaz, odak başka pencereye kaçarsa tuşları göndermez, kapattığı uygulamayı yeniden açmaz. Gerçek görev ölçümü (`bench_tasks.py`, 7 görev, Haiku): hepsi tamamlandı, çoğu tek turda, 1,1–6 sn.
 
+Her turda öndeki pencerenin tıklanabilir öğeleri (düğme, menü, bağlantı, metin alanı) UI Automation ile okunup modele numaralı liste olarak verilir (`uia.py`, `uia/Uia.cs` → `freefall-uia.exe`); model koordinat tahmin etmek yerine `press #4` veya `type #7 "..."` yazabilir. Okuma 20–90 ms sürer, 250 ms'yi aşarsa o tur yalnızca ekran görüntüsüyle devam eder. Tıklamadan hemen önce öğenin hâlâ aynı yerde olduğu denetlenir.
+
 Enter'dan ilk fare/klavye eylemine ölçülen süre (boş test penceresine yazma, `bench_speed.py`): Claude Haiku 1,1–1,3 sn, Claude Sonnet 2,0–2,3 sn, GPT-6.1 Terra 2,7–4,2 sn. Antigravity (`agy`) denendi: akış girdisi görüntü kabul etmiyor ve ısınmış süreçte bile ilk kelime ~6,4 sn sürüyor, bu yüzden eklenmedi. Gemini CLI bireysel hesapları artık kabul etmiyor. Bağlantı kurulamazsa hapın altında **Tekrar dene** düğmeli bir bildirim çıkar.
 
 Tüm animasyonlar 60 FPS hedefli WPF zaman çizelgeleriyle çalışır ve yalnızca dönüşüm ile saydamlığı değiştirir. Smoke testi çalışma sırasında saniyedeki kare sayısını ölçer.

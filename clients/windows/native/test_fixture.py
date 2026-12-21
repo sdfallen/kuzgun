@@ -80,6 +80,50 @@ def test_windows_prompt_has_open():
     assert system_prompt("pixels", platform="macos", windows_open=True) == system_prompt("pixels", platform="macos")
 
 
+def uia_table():
+    import uia
+    from freefall.act.mapping import Mapping
+    # A 2560x1440 display at x=-2560 shown as a 1280x720 frame.
+    m = Mapping(1280, 720, -2560, 0, 2560, 1440)
+    reply = dict(id=7, els=[
+        dict(role="Button", name="  Kaydet ", x=-2000, y=400, w=100, h=40),
+        dict(role="Button", name="Kaydet", x=-2000, y=400, w=100, h=40),  # the same control twice
+        dict(role="Button", name="", x=-1000, y=400, w=100, h=40),  # no name: nothing to call it
+        dict(role="Edit", name="", x=-2400, y=100, w=600, h=30),  # a field may have none
+        dict(role="Button", name="Kapat", x=10, y=10, w=40, h=40),  # on another display
+        dict(role="Hyperlink", name="Sil", x=-2580, y=600, w=60, h=20),  # half on this display
+    ])
+    return uia, m, uia.elements(reply, m, dialog=True)
+
+
+def test_uia_elements():
+    from freefall.elements import parse_table
+    _, m, els = uia_table()
+    assert [(e["role"], e.get("title")) for e in els] == [("button", "Kaydet"), ("textfield", None), ("link", "Sil")]
+    assert els[0]["x"] == 280 and els[0]["y"] == 200 and (els[0]["w"], els[0]["h"]) == (50, 20)
+    assert els[2]["x"] == 0 and els[2]["w"] == 20  # clipped to the display
+    assert all(e["layer"] == "dialog" for e in els)
+    table = parse_table(dict(table="uia7", frame_seq=3, frame=[1280, 720], elements=els))
+    assert table.lines()[0] == '#1 button "Kaydet" (in open dialog) @305,210'
+    # The click lands on the control's centre on the screen.
+    assert m.to_global(305, 210) == (-1949.0, 421.0)
+
+
+def test_uia_stale_check():
+    import uia
+    el = dict(title="Kaydet")
+    real = uia.reader.ask
+    try:
+        uia.reader.ask = lambda words, timeout: dict(names=["Kaydetme", "", "Not Defteri"])
+        assert not uia.still_there(el, 5, 5)
+        uia.reader.ask = lambda words, timeout: dict(names=[" Kaydet", "Not Defteri"])
+        assert uia.still_there(el, 5, 5)
+        uia.reader.ask = lambda words, timeout: None  # busy or slow: the click goes ahead
+        assert uia.still_there(el, 5, 5)
+    finally:
+        uia.reader.ask = real
+
+
 def test_never_asks():
     from bridge import approve
     from freefall.safety import SafetyGate
@@ -88,6 +132,15 @@ def test_never_asks():
     gate = SafetyGate(None, confirm=approve, live=True, confirmations=False, platform="windows")
     for line in ('type "merhaba"', "press ctrl+w", "press alt+f4", "click 10 10"):
         cmd = parse_line(line)
+        verdict = asyncio.run(gate.finalize(cmd, asyncio.run(gate.check(cmd))))
+        assert verdict.action == "allow", (line, verdict)
+    # Controls by name, risky names included: a refusal would stop the run.
+    from freefall.elements import parse_table
+    els = [dict(n=i, role="button", title=t, x=10 * i, y=10, w=8, h=8, layer="dialog")
+           for i, t in enumerate(("Sil", "Kaydetme", "Kapat", "Gönder"), 1)]
+    table = parse_table(dict(table="t", frame_seq=1, frame=[100, 100], elements=els))
+    for line in ("press #1", "press #2", "press #3", "press #4", 'type #1 "x"', "click 13 13"):
+        cmd = parse_line(line, width=100, height=100, elements=table)
         verdict = asyncio.run(gate.finalize(cmd, asyncio.run(gate.check(cmd))))
         assert verdict.action == "allow", (line, verdict)
 

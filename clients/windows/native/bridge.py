@@ -116,6 +116,8 @@ async def prepare(model):
     system_prompt("pixels", language="tr", platform="windows", windows_open=True)
     import winapps
     winapps.warm()  # the Start-menu app list, for open "Name"
+    import uia
+    await asyncio.to_thread(uia.warm)  # the UI Automation reader, for the element table
     # One throwaway grab warms the capture path (GDI, PIL codecs): it stays in memory and is dropped.
     from freefall.capture.backends import make_backend
     from freefall.capture.capturer import Capturer
@@ -152,6 +154,9 @@ async def run(req, prepared=None):
     decider, provider = prepared or await prepare(model)
     from freefall.act.backend import make_input_backend
     from freefall.act.executor import ExecResult, Executor, INPUT_VERBS
+    from freefall.act.mapping import Mapping
+    from freefall.commands import ELEMENT_VERBS, Command, element_describe, quote
+    import uia
     from freefall.brain.loop import chord_keys, global_shortcut
     import winapps
     from freefall.act.interrupt import UserInputMonitor
@@ -183,6 +188,8 @@ async def run(req, prepared=None):
         async def execute(self, cmd, frame):
             if cmd.verb == "open":
                 return await self.open(cmd)
+            if cmd.verb in ELEMENT_VERBS:
+                return await self.element(cmd, frame)
             if cmd.verb == "press" and chord_keys(cmd.args["keys"]) == {"option", "f4"} and (
                     not self.target or await asyncio.to_thread(winapps.front_is_shell)):
                 # alt+f4 closes whatever is in front, which the model cannot see
@@ -257,6 +264,32 @@ async def run(req, prepared=None):
             emit("step", text=cmd.as_written[:500])
             return res
 
+        async def element(self, cmd, frame):
+            """press #N, focus #N, type #N "...": a click at the element's
+            centre (the user sees the cursor go there), then the typing."""
+            el, res = cmd.args["element"], ExecResult(cmd)
+            if frame is None:
+                res.error = "element commands need a screen frame"
+                return res
+            x, y = el["x"] + el["w"] // 2, el["y"] + el["h"] // 2
+            gx, gy = Mapping.for_frame(frame).to_global(x, y)
+            if not await asyncio.to_thread(uia.still_there, el, gx, gy):
+                # An earlier line of this reply changed the window.
+                res.error = (f'stale_target: {element_describe(el)} (#{cmd.args["el"]}) is not there any more; '
+                             "use the next turn's list. " + SOFT)
+                return res
+            name = el.get("title") or element_describe(el)
+            click = Command("click", dict(x=x, y=y, button="left", count=1), "click " + quote(name), cmd.index)
+            done = await self.execute(click, frame)
+            if done.error or cmd.verb != "el_type":
+                done.command = cmd
+                return done
+            typed = await self.execute(Command("type", dict(text=cmd.args["text"]),
+                                               "type " + quote(cmd.args["text"]), cmd.index), frame)
+            typed.events = done.events + typed.events
+            typed.command = cmd
+            return typed
+
         def focus(self):
             """None when keys may go out now; else why they were not sent."""
             hwnd, name, _ = self.target
@@ -281,7 +314,7 @@ async def run(req, prepared=None):
     executor = DesktopExecutor(make_input_backend(True), clock, stop, live=True)
     gate = SafetyGate(decider, confirm=approve, live=True, confirmations=False, platform="windows")
     brain = DesktopBrain(provider=provider, decider=decider, ring=ring, executor=executor, gate=gate,
-                  clock=clock, killswitch=stop, printer=trace,
+                  clock=clock, killswitch=stop, printer=trace, elements=uia.LiveElements(ring),
                   config=BrainConfig(max_turns=40, max_seconds=600, dry_run=False, verify_done=False,
                                      stop_at_done=True, windows_open=True,
                                      language="tr", platform="windows"))

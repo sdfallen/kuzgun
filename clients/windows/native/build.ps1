@@ -20,7 +20,7 @@ if ($Runtime) {
     & $py "$PSScriptRoot\package.py" $Repo $stage $cache
     if($LASTEXITCODE){throw "Runtime failed"}
 }
-foreach ($name in "bridge.py","speech.py","winapps.py") {
+foreach ($name in "bridge.py","speech.py","winapps.py","uia.py") {
     Copy-Item -LiteralPath "$PSScriptRoot\$name" -Destination "$stage\engine\$name"
 }
 $fw="$env:windir\Microsoft.NET\Framework64\v4.0.30319"
@@ -31,6 +31,10 @@ $compiler="$env:ProgramFiles\dotnet\sdk\$sdk\Roslyn\bincore\csc.dll"
 $sources=Get-ChildItem -Path "$PSScriptRoot\*.cs" | ForEach-Object FullName
 & dotnet $compiler /nologo /nostdlib /target:winexe /platform:x64 /optimize+ /utf8output $refs $sources "/win32icon:$PSScriptRoot\Freefall.ico" "/resource:$PSScriptRoot\Composer.xaml,Composer.xaml" "/out:$stage\Freefall.exe"
 if($LASTEXITCODE){throw "Build failed"}
+# The UI Automation reader the engine runs (uia.py): its own small console exe.
+$uiaRefs="mscorlib","System","System.Core","System.Web.Extensions","WPF\WindowsBase","WPF\UIAutomationClient","WPF\UIAutomationTypes" | ForEach-Object {"/r:$fw\$_.dll"}
+& dotnet $compiler /nologo /nostdlib /target:exe /platform:x64 /optimize+ /utf8output $uiaRefs "$PSScriptRoot\uia\Uia.cs" "/out:$stage\engine\freefall-uia.exe"
+if($LASTEXITCODE){throw "UIA helper build failed"}
 if ($Smoke) {
     & dotnet $compiler /nologo /nostdlib /target:exe /main:Smoke /platform:x64 /optimize+ /utf8output $refs $sources "$PSScriptRoot\tests\Smoke.cs" "/win32icon:$PSScriptRoot\Freefall.ico" "/resource:$PSScriptRoot\Composer.xaml,Composer.xaml" "/out:$Work\Smoke.exe"
     if($LASTEXITCODE){throw "Smoke build failed"}

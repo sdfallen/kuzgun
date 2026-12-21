@@ -115,7 +115,8 @@ partial class Desktop {
         string verb=line.Split(' ')[0].ToLowerInvariant();
         string rest=line.Length>verb.Length?line.Substring(verb.Length).Trim():"";
         switch(verb){
-        case "click": case "double_click": case "right_click": case "triple_click": return "Tıklıyor…";
+        case "click": case "double_click": case "right_click": case "triple_click":
+            return rest.StartsWith("\"")?"Tıklıyor  "+rest.Trim('"'):"Tıklıyor…"; // click "Kaydet": a control by name
         case "type": return "Yazıyor  "+rest.Trim('"');
         case "press": return "Tuşa basıyor  "+rest;
         case "scroll": return "Kaydırıyor…";
