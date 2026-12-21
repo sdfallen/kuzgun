@@ -15,6 +15,8 @@ Freefall ekranın üstünde tek bir yazı hapı olarak durur. Ctrl+Alt+F hapı a
 
 Planlayıcı modeli sağ tık menüsünden seçilir. Varsayılan en hızlısı olan Claude Haiku 5.5'tir; Claude Sonnet 5.5 de kullanıcının kendi Claude Code CLI'ı (`claude`, Claude aboneliği) üzerinden çalışır. GPT-6.1 Terra ve özel modeller Codex CLI (ChatGPT planı) üzerinden gider. Bir sonraki turun CLI süreci önceden başlatılıp hazırda bekletilir; CLI, Claude Code oturumlarından arındırılmış bir ortamla ve oturum kaydı tutmadan çalışır.
 
+Uygulamaları Başlat menüsünde aramadan, adıyla açar veya zaten açık penceresini öne getirir (`open "Not Defteri"`, `winapps.py`); pencere girdi alır hale gelmeden yazmaz, odak başka pencereye kaçarsa tuşları göndermez, kapattığı uygulamayı yeniden açmaz. Gerçek görev ölçümü (`bench_tasks.py`, 7 görev, Haiku): hepsi tamamlandı, çoğu tek turda, 1,1–6 sn.
+
 Enter'dan ilk fare/klavye eylemine ölçülen süre (boş test penceresine yazma, `bench_speed.py`): Claude Haiku 1,1–1,3 sn, Claude Sonnet 2,0–2,3 sn, GPT-6.1 Terra 2,7–4,2 sn. Antigravity (`agy`) denendi: akış girdisi görüntü kabul etmiyor ve ısınmış süreçte bile ilk kelime ~6,4 sn sürüyor, bu yüzden eklenmedi. Gemini CLI bireysel hesapları artık kabul etmiyor. Bağlantı kurulamazsa hapın altında **Tekrar dene** düğmeli bir bildirim çıkar.
 
 Tüm animasyonlar 60 FPS hedefli WPF zaman çizelgeleriyle çalışır ve yalnızca dönüşüm ile saydamlığı değiştirir. Smoke testi çalışma sırasında saniyedeki kare sayısını ölçer.

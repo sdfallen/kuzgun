@@ -32,6 +32,10 @@ class UserInputMonitor:
         self.on_kill = on_kill
         self.last_user_input: float | None = None  # time.monotonic
         self.user_events = 0
+        # Real user input that can change what typing lands in: keys,
+        # clicks and scrolls. A bare pointer move (touchpad jitter, a nudged
+        # mouse) moves no focus, so it does not stop a type line.
+        self.user_takeovers = 0
         self.error: str | None = None
         self._loop = None
         self._thread: threading.Thread | None = None
@@ -48,6 +52,8 @@ class UserInputMonitor:
                 return
         self.last_user_input = now
         self.user_events += 1
+        if kind not in ("mouse_move", "mouse_drag"):
+            self.user_takeovers += 1
         if self.on_user_input:
             # The event's own time, not when its callback runs: the brain
             # judges a confirmation's answer keys by it (Brain._answers_prompt).

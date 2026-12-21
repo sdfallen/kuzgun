@@ -40,6 +40,46 @@ def test_claude_cli_env_is_standalone():
     assert env == {"PATH": "x", "USERPROFILE": "u"}
 
 
+def test_pointer_jitter_does_not_stop_typing():
+    from freefall.act.interrupt import ESC_KEYCODE, UserInputMonitor
+    from freefall.safety.killswitch import KillSwitch
+    stop = KillSwitch()
+    mon = UserInputMonitor(stop)
+    mon.handle("mouse_move", None, False, now=1.0)
+    mon.handle("key_down", 0x41, True, now=1.1)  # our own key
+    assert mon.user_takeovers == 0 and mon.user_events == 1
+    for kind, key in (("key_down", 0x41), ("mouse_down", None), ("scroll", None)):
+        mon.handle(kind, key, False, now=2.0)
+    assert mon.user_takeovers == 3
+    mon.handle("key_down", ESC_KEYCODE, False, now=3.0)
+    mon.handle("key_down", ESC_KEYCODE, False, now=3.2)
+    assert stop.stopped
+
+
+def test_open_names():
+    import winapps
+    apps = [("Not Defteri", "{X}\\notepad.exe"), ("Hesap Makinesi", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"),
+            ("Google Chrome", "Chrome"), ("Paint 3D", "Microsoft.MSPaint!App"), ("Paint", "{X}\\mspaint.exe")]
+    assert winapps.fold("İNDİRİLENLER Şık") == "indirilenler sik"
+    assert winapps.find_app("Notepad", apps)[0] == "Not Defteri"
+    assert winapps.find_app("not defteri'ni", apps)[0] == "Not Defteri"
+    assert winapps.find_app("hesap makinesi", apps)[0] == "Hesap Makinesi"
+    assert winapps.find_app("Chrome", apps)[0] == "Google Chrome"
+    assert winapps.find_app("Paint", apps)[0] == "Paint"
+    assert winapps.find_app("Photoshop", apps) is None
+    assert winapps._matches("not defteri", "", "Adsız - Not Defteri", "notepad.exe")
+    assert not winapps._matches("not defteri", "", "Not defteri ipuçları - Google Chrome", "chrome.exe")
+
+
+def test_windows_prompt_has_open():
+    from freefall.brain.prompt import system_prompt
+    plain = system_prompt("pixels", platform="windows")
+    win = system_prompt("pixels", platform="windows", windows_open=True)
+    assert 'open "Name"' not in plain and "Press win to open Start" in plain
+    assert 'open "Name"' in win and "Press win to open Start" not in win
+    assert system_prompt("pixels", platform="macos", windows_open=True) == system_prompt("pixels", platform="macos")
+
+
 def test_never_asks():
     from bridge import approve
     from freefall.safety import SafetyGate

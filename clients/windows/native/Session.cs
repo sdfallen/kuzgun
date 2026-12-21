@@ -121,6 +121,7 @@ partial class Desktop {
         case "scroll": return "Kaydırıyor…";
         case "move": case "hover": return "İmleci taşıyor…";
         case "drag": return "Sürüklüyor…";
+        case "open": return "Açıyor  "+rest.Trim('"');
         case "hold": case "release": return "Basılı tutuyor…";
         default: return line;
         }

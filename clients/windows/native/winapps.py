@@ -1,0 +1,430 @@
+"""`open "Name"` on Windows: switch to an open window or start an app, folder,
+file or link, and wait until its window is in front (ctypes only).
+
+Apps are found by their Start-menu name (Get-StartApps: localized, e.g.
+"Not Defteri", "Hesap Makinesi") and started through shell:AppsFolder, so
+desktop and Store apps open the same way.
+"""
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import re
+import subprocess
+import threading
+import time
+import unicodedata
+from ctypes import wintypes
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+dwmapi = ctypes.WinDLL("dwmapi")
+
+WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+user32.EnumWindows.argtypes = [WNDENUMPROC, wintypes.LPARAM]
+user32.GetForegroundWindow.restype = wintypes.HWND
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+user32.IsWindowVisible.argtypes = [wintypes.HWND]
+user32.IsWindow.argtypes = [wintypes.HWND]
+user32.IsIconic.argtypes = [wintypes.HWND]
+user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+user32.BringWindowToTop.argtypes = [wintypes.HWND]
+user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetWindow.restype = wintypes.HWND
+user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+kernel32.OpenProcess.restype = wintypes.HANDLE
+kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                ctypes.POINTER(wintypes.DWORD)]
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+user32.IsWindowEnabled.argtypes = [wintypes.HWND]
+user32.GetLastActivePopup.argtypes = [wintypes.HWND]
+user32.GetLastActivePopup.restype = wintypes.HWND
+user32.EnumChildWindows.argtypes = [wintypes.HWND, WNDENUMPROC, wintypes.LPARAM]
+user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.WaitForInputIdle.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+user32.WaitForInputIdle.restype = wintypes.DWORD
+dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+
+GW_OWNER = 4
+GWL_EXSTYLE = -20
+WS_EX_TOOLWINDOW = 0x80
+DWMWA_CLOAKED = 14
+SW_RESTORE = 9
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+SYNCHRONIZE = 0x00100000
+
+OPEN_WAIT_S = 6.0      # a cold app start (Store apps take ~2-4 s here)
+SWITCH_WAIT_S = 1.5
+READY_WAIT_S = 3.0     # a Store app's content shows ~0.7 s after its frame here
+POLL_S = 0.05
+
+URL = re.compile(r"^(https?://|www\.|mailto:|ms-settings:)", re.I)
+
+# English (and common) names -> the Start-menu name on a Turkish Windows.
+ALIASES = {
+    "notepad": "not defteri", "calculator": "hesap makinesi", "calc": "hesap makinesi",
+    "file explorer": "dosya gezgini", "explorer": "dosya gezgini", "settings": "ayarlar",
+    "chrome": "google chrome", "command prompt": "komut istemi", "cmd": "komut istemi",
+    "task manager": "gorev yoneticisi", "control panel": "denetim masasi", "edge": "microsoft edge",
+    "snipping tool": "ekran alintisi araci", "sticky notes": "yapiskan notlar", "camera": "kamera",
+    "photos": "fotograflar", "mail": "posta", "calendar": "takvim", "store": "microsoft store",
+}
+# Known folders by English and Turkish name -> path under the user profile.
+FOLDERS = {
+    "downloads": "Downloads", "indirilenler": "Downloads", "documents": "Documents", "belgeler": "Documents",
+    "desktop": "Desktop", "masaustu": "Desktop", "pictures": "Pictures", "resimler": "Pictures",
+    "music": "Music", "muzik": "Music", "videos": "Videos", "videolar": "Videos",
+}
+
+
+def fold(text: str) -> str:
+    """Case- and accent-free form for matching names (Turkish i/ı/İ included)."""
+    text = text.replace("İ", "i").replace("I", "i").replace("ı", "i").lower()
+    text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return " ".join(re.sub(r"[^a-z0-9+#]+", " ", text).split())
+
+
+# ------------------------------------------------------------ Start-menu apps
+_apps: list[tuple[str, str]] | None = None
+_apps_lock = threading.Lock()
+
+
+def _cache_path() -> str:
+    return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Freefall", "startapps.json")
+
+
+def _read_start_apps() -> list[tuple[str, str]]:
+    cmd = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+           "Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress")
+    out = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd],
+                         capture_output=True, timeout=20, creationflags=0x08000000).stdout
+    data = json.loads(out.decode("utf-8-sig") or "[]")
+    if isinstance(data, dict):
+        data = [data]
+    return [(d["Name"], d["AppID"]) for d in data if d.get("Name") and d.get("AppID")]
+
+
+def start_apps(refresh: bool = False) -> list[tuple[str, str]]:
+    """(name, AppID) of the Start menu. Cached in memory and on disk for a day."""
+    global _apps
+    with _apps_lock:
+        if _apps is not None and not refresh:
+            return _apps
+        path = _cache_path()
+        try:
+            if not refresh and time.time() - os.path.getmtime(path) < 86400:
+                with open(path, encoding="utf-8") as f:
+                    _apps = [tuple(x) for x in json.load(f)]
+                return _apps
+        except (OSError, ValueError):
+            pass
+        try:
+            _apps = _read_start_apps()
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(_apps, f, ensure_ascii=False)
+        except Exception:
+            _apps = _apps or []
+        return _apps
+
+
+def warm() -> None:
+    """Load the app list off the task's path (bridge prepare)."""
+    threading.Thread(target=start_apps, daemon=True).start()
+
+
+def find_app(name: str, apps: list[tuple[str, str]]) -> tuple[str, str] | None:
+    """Best Start-menu entry for `name`: exact, then prefix, then word match."""
+    want = fold(name.split("'")[0].split("\u2019")[0])  # "Not Defteri'ni" -> not defteri
+    want = ALIASES.get(want, want)
+    if not want:
+        return None
+    folded = [(fold(n), n, a) for n, a in apps]
+    for test in (lambda f: f == want, lambda f: f.startswith(want + " "),
+                 lambda f: f" {want} " in f" {f} ", lambda f: want in f):
+        hits = [(len(f), n, a) for f, n, a in folded if test(f)]
+        if hits:
+            _, n, a = min(hits)
+            return n, a
+    return None
+
+
+# ------------------------------------------------------------------- windows
+def _pid(hwnd) -> int:
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return pid.value
+
+
+def _exe(pid: int) -> str:
+    h = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not h:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(520)
+        size = wintypes.DWORD(520)
+        ok = kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size))
+        return os.path.basename(buf.value).lower() if ok else ""
+    finally:
+        kernel32.CloseHandle(h)
+
+
+def _title(hwnd) -> str:
+    n = user32.GetWindowTextLengthW(hwnd)
+    buf = ctypes.create_unicode_buffer(n + 1)
+    user32.GetWindowTextW(hwnd, buf, n + 1)
+    return buf.value
+
+
+def _cloaked(hwnd) -> bool:
+    val = ctypes.c_int(0)
+    dwmapi.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, ctypes.byref(val), ctypes.sizeof(val))
+    return bool(val.value)
+
+
+def windows() -> list[tuple[int, str, str, int]]:
+    """Top-level app windows a user can switch to: (hwnd, title, exe, pid)."""
+    out = []
+    me = os.getpid()
+
+    def each(hwnd, _):
+        if (user32.IsWindowVisible(hwnd) and not user32.GetWindow(hwnd, GW_OWNER)
+                and not user32.GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW and not _cloaked(hwnd)):
+            title = _title(hwnd)
+            pid = _pid(hwnd)
+            if title and pid != me:
+                exe = _exe(pid)
+                if exe != "freefall.exe":
+                    out.append((int(hwnd), title, exe, pid))
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(each), 0)
+    return out
+
+
+def _matches(want: str, exe_hint: str, title: str, exe: str) -> bool:
+    t = fold(title)
+    # "Document - App" is the Windows title convention; a page or file named
+    # like the app ("Not defteri ipuçları - Google Chrome") is not the app.
+    return bool(want) and (t == want or t.endswith(" " + want)
+                           or (exe_hint and exe == exe_hint))
+
+
+def find_window(name: str, exe_hint: str = "") -> tuple[int, str] | None:
+    want = fold(name)
+    for hwnd, title, exe, _ in windows():
+        if _matches(want, exe_hint, title, exe):
+            return hwnd, title
+    return None
+
+
+def foreground() -> int:
+    return int(user32.GetForegroundWindow() or 0)
+
+
+SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
+
+
+def front_is_shell() -> bool:
+    """Is the desktop or the taskbar in front (no app)? alt+f4 there opens
+    the Shut Down Windows dialog."""
+    front = foreground()
+    if not front:
+        return True
+    buf = ctypes.create_unicode_buffer(64)
+    user32.GetClassNameW(front, buf, 64)
+    return buf.value in SHELL_CLASSES
+
+
+def front_dialog() -> tuple[str, list[str]] | None:
+    """(title, button names) when a standard dialog (#32770) is in front."""
+    front = foreground()
+    buf = ctypes.create_unicode_buffer(64)
+    if not front or (user32.GetClassNameW(front, buf, 64) and buf.value != "#32770"):
+        return None
+    buttons = []
+
+    def each(h, _):
+        cls = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(h, cls, 64)
+        if cls.value == "Button" and user32.IsWindowVisible(h) and (text := _title(h).replace("&", "")):
+            buttons.append(text)
+        return True
+
+    user32.EnumChildWindows(front, WNDENUMPROC(each), 0)
+    return _title(front), buttons
+
+
+def same_app(hwnd: int, front: int | None = None) -> bool:
+    """Is the window in front `hwnd` or another window of its process (a dialog)?"""
+    front = foreground() if front is None else front
+    return bool(front) and (front == hwnd or _pid(front) == _pid(hwnd))
+
+
+def bring_front(hwnd: int, wait_s: float = SWITCH_WAIT_S) -> bool:
+    """Restore and activate `hwnd`; True once it is the foreground window."""
+    if not user32.IsWindow(hwnd):
+        return False
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, SW_RESTORE)
+    front = foreground()
+    mine = kernel32.GetCurrentThreadId()
+    theirs = user32.GetWindowThreadProcessId(front, None) if front else 0
+    attached = bool(theirs and theirs != mine and user32.AttachThreadInput(mine, theirs, True))
+    try:
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+    finally:
+        if attached:
+            user32.AttachThreadInput(mine, theirs, False)
+    return _wait(lambda: same_app(hwnd), wait_s)
+
+
+def _wait(test, timeout_s: float) -> bool:
+    end = time.monotonic() + timeout_s
+    while True:
+        if test():
+            return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(POLL_S)
+
+
+def _new_front(before: set[int], want: str, exe_hint: str):
+    """The window in front once it belongs to what was opened."""
+    front = foreground()
+    if not front:
+        return None
+    title, exe = _title(front), _exe(_pid(front))
+    if _matches(want, exe_hint, title, exe) or (front not in before and exe != "freefall.exe" and title):
+        return front, title
+    return None
+
+
+def _has_content(frame_hwnd: int) -> bool:
+    found = []
+
+    def each(h, _):
+        buf = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(h, buf, 64)
+        if buf.value == "Windows.UI.Core.CoreWindow":
+            found.append(h)
+            return False
+        return True
+
+    user32.EnumChildWindows(frame_hwnd, WNDENUMPROC(each), 0)
+    return bool(found)
+
+
+def ready(hwnd: int, timeout_s: float = READY_WAIT_S) -> None:
+    """Wait (bounded) until a just-started app takes keys. A Store app's frame
+    comes to the front before its content window exists: keys sent then are
+    lost (Calculator showed 0 after type "12*7="). A desktop app: until its
+    message loop is idle."""
+    pid = _pid(hwnd)
+    if _exe(pid) == "applicationframehost.exe":
+        _wait(lambda: _has_content(hwnd), timeout_s)
+        return
+    h = kernel32.OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if h:
+        try:
+            user32.WaitForInputIdle(h, int(timeout_s * 1000))
+        finally:
+            kernel32.CloseHandle(h)
+
+
+# ---------------------------------------------------------------------- open
+class OpenError(RuntimeError):
+    pass
+
+
+def _app(text: str) -> tuple[str, str, str]:
+    """(Start-menu name, AppID, exe name or "") for an app name."""
+    entry = find_app(text, start_apps())
+    name, app_id = entry if entry else (text, "")
+    exe_hint = os.path.basename(app_id).lower() if app_id.lower().endswith(".exe") else ""
+    if not exe_hint and not app_id and fold(name).replace(" ", "").isalnum():
+        exe_hint = fold(name).replace(" ", "") + ".exe"
+    return name, app_id, exe_hint
+
+
+def is_open(text: str) -> bool:
+    """Has the app named `text` a window now?"""
+    name, _, exe_hint = _app(text)
+    return find_window(name, exe_hint) is not None
+
+
+def open_target(text: str) -> tuple[str, str, int | None]:
+    """Open `text` and wait for its window. Returns (kind, name, hwnd):
+    kind is app, folder, file or url; hwnd the window in front (None for a
+    link). Raises OpenError with a reason the model can act on."""
+    text = text.strip().strip('"').strip()
+    if URL.match(text):
+        os.startfile(text if not text.lower().startswith("www.") else "https://" + text)
+        return "url", text, None
+    path = os.path.expandvars(os.path.expanduser(text))
+    folder = FOLDERS.get(fold(text))
+    if folder:
+        path = os.path.join(os.path.expanduser("~"), folder)
+    if os.path.isabs(path) and os.path.exists(path):
+        kind = "folder" if os.path.isdir(path) else "file"
+        before = {w[0] for w in windows()}
+        os.startfile(path)
+        name = os.path.basename(path.rstrip("\\/")) or path
+        hit = _wait_for(before, fold(name), "", OPEN_WAIT_S)
+        return kind, name, hit[0] if hit else None
+
+    name, app_id, exe_hint = _app(text)
+    want = fold(name)
+    hit = find_window(name, exe_hint)
+    if hit:
+        hwnd, title = hit
+        popup = int(user32.GetLastActivePopup(hwnd) or 0)
+        if not user32.IsWindowEnabled(hwnd) and popup and popup != hwnd:
+            # A modal dialog (save changes?) owns the keys: bring it, not the
+            # blocked window, so keys answer it rather than miss.
+            if bring_front(popup):
+                return "dialog", _title(popup) or title, popup
+        if bring_front(hwnd):
+            return "app", title, hwnd
+        raise OpenError(f'"{title}" is open but Windows did not let it come to the front; click its window')
+    before = {w[0] for w in windows()}
+    try:
+        if app_id:
+            os.startfile("shell:AppsFolder\\" + app_id)
+        else:
+            os.startfile(text)
+    except OSError:
+        raise OpenError(f'no app, folder or file named "{text}" (use the name shown in the Start menu)') from None
+    hit = _wait_for(before, want, exe_hint, OPEN_WAIT_S)
+    if not hit:
+        raise OpenError(f'"{name}" was started but its window did not come to the front within '
+                        f"{OPEN_WAIT_S:.0f} s; look at the screen before typing")
+    ready(hit[0])
+    return "app", hit[1], hit[0]
+
+
+def _wait_for(before: set[int], want: str, exe_hint: str, timeout_s: float):
+    found = []
+
+    def test():
+        hit = _new_front(before, want, exe_hint)
+        if hit:
+            found.append(hit)
+        return bool(hit)
+
+    if _wait(test, timeout_s):
+        return found[-1]
+    # Started but not activated (focus-stealing prevention): bring it forward.
+    hit = find_window(want, exe_hint) if want else None
+    if hit and bring_front(hit[0]):
+        return hit
+    return None

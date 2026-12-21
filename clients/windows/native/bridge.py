@@ -25,6 +25,18 @@ BRIEF = ("You are a screen assistant: everything you show the user (say, answer,
          "detail; then still keep it under 60 words. The done summary is at most 6 words.")
 # Without this a quick model that closed an app could read the empty screen as
 # "the app is missing", open it again, then close it again (a close/open loop).
+# Fewer turns: a quick model otherwise opens an app, ends the turn, waits a
+# turn, and opens it again.
+ONE_REPLY = ("Do the whole obvious sequence in one reply: open \"App\" then the clicks, type and press lines "
+             "it needs (Calculator: open \"Hesap Makinesi\" then type \"12*7=\"), and end that same reply with "
+             "done \"...\" when the lines will finish the request (open an app, type a text, replace a text, "
+             "calculate): you do not need to see the result first. Never send a reply that only waits. Never open an app "
+             "that is already in front, and never open the same app twice. Do not end a reply with wait: "
+             "Freefall lets the screen settle before the next turn. To close an app, write open \"App\" "
+             "then press alt+f4 (keys reach it surely; small title-bar buttons are easy to miss), and "
+             "answer a save dialog in the next reply. Write done only after the lines that did the request "
+             "were sent; never report something as done that you did not do in this task.")
+SOFT = "The rest of that turn was skipped."
 STAY_DONE = ("When the screen already shows the request fulfilled (for example the app you were asked to "
              "close is gone), reply done at once. Never undo a step you already took: do not reopen an app "
              "you closed or close one you opened, unless the user asked for it. When one action finishes "
@@ -101,7 +113,9 @@ async def prepare(model):
     # loads freefall.audio (and httpx with it), about half a second on first use.
     import freefall.brain, freefall.act.executor, freefall.capture.capturer, freefall.audio  # noqa: F401
     from freefall.brain.prompt import system_prompt
-    system_prompt("pixels", language="tr", platform="windows")
+    system_prompt("pixels", language="tr", platform="windows", windows_open=True)
+    import winapps
+    winapps.warm()  # the Start-menu app list, for open "Name"
     # One throwaway grab warms the capture path (GDI, PIL codecs): it stays in memory and is dropped.
     from freefall.capture.backends import make_backend
     from freefall.capture.capturer import Capturer
@@ -137,7 +151,9 @@ async def run(req, prepared=None):
     task, model = validate(req)
     decider, provider = prepared or await prepare(model)
     from freefall.act.backend import make_input_backend
-    from freefall.act.executor import Executor, INPUT_VERBS
+    from freefall.act.executor import ExecResult, Executor, INPUT_VERBS
+    from freefall.brain.loop import chord_keys, global_shortcut
+    import winapps
     from freefall.act.interrupt import UserInputMonitor
     from freefall.brain import Brain, BrainConfig
     from freefall.capture.backends import make_backend
@@ -154,7 +170,43 @@ async def run(req, prepared=None):
     display = pick_display(1)
 
     class DesktopExecutor(Executor):
+        # (hwnd, name, asked) of the window the last `open` brought to the
+        # front: keys go there or nowhere, until a click picks another place.
+        target = None
+        reclosed = None  # the app a line tried to reopen after this task closed it
+
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            # Apps this task closed with alt+f4: they stay closed. A quick model
+            # read the closing window as still open and opened it again.
+            self.closed = set()
+
         async def execute(self, cmd, frame):
+            if cmd.verb == "open":
+                return await self.open(cmd)
+            if cmd.verb == "press" and chord_keys(cmd.args["keys"]) == {"option", "f4"} and (
+                    not self.target or await asyncio.to_thread(winapps.front_is_shell)):
+                # alt+f4 closes whatever is in front, which the model cannot see
+                # (on the desktop it opens Shut Down Windows): only after open.
+                res = ExecResult(cmd)
+                res.error = ('not sent: Freefall cannot tell which window it would close. Write open "App" '
+                             'then press alt+f4 in the same reply. ' + SOFT)
+                return res
+            if cmd.verb == "press" and chord_keys(cmd.args["keys"]) == {"option", "f4"} \
+                    and (dialog := await asyncio.to_thread(winapps.front_dialog)):
+                title, buttons = dialog
+                res = ExecResult(cmd)
+                res.error = (f'not sent: the dialog "{title}" is in front and alt+f4 would cancel it. Click one '
+                             f'of its buttons ({", ".join(buttons) or "see the screen"}). ' + SOFT)
+                return res
+            if cmd.verb in ("type", "press") and self.target and not global_shortcut(cmd, "windows"):
+                why = await asyncio.to_thread(self.focus)
+                if why:
+                    res = ExecResult(cmd)
+                    res.error = why
+                    return res
+            if cmd.verb in ("type", "press") and os.environ.get("FREEFALL_TRACE"):
+                trace(f"  keys -> {winapps._title(winapps.foreground())!r}")
             if cmd.verb in SHOW_VERBS and frame:
                 emit("draw", verb=cmd.verb, args=cmd.args, width=frame.width, height=frame.height,
                      x=display.x, y=display.y, w=display.width_pt, h=display.height_pt)
@@ -163,19 +215,77 @@ async def run(req, prepared=None):
             result = await super().execute(cmd, frame)
             if result.injected and cmd.verb in INPUT_VERBS - {"wait"}:
                 emit("step", text=cmd.as_written[:500], at=pointer(result.events))
+            if result.injected and cmd.verb in ("click", "double", "drag"):
+                self.target = None
+            if result.injected and self.target and cmd.verb == "press" \
+                    and chord_keys(cmd.args["keys"]) == {"option", "f4"}:
+                self.closed.add(winapps.fold(self.target[2]))
             return result
+
+        async def open(self, cmd):
+            res = ExecResult(cmd)
+            if self.killswitch.stopped:
+                res.error = "stopped by kill switch"
+                return res
+            asked = cmd.args["text"]
+            if winapps.fold(asked) in self.closed and not await asyncio.to_thread(winapps.is_open, asked):
+                # Reopening what this task closed: the close is what was asked. End here, done.
+                self.reclosed = asked
+                res.error = f'"{asked}" was closed in this task and stays closed'
+                return res
+            try:
+                kind, name, hwnd = await asyncio.to_thread(winapps.open_target, asked)
+            except winapps.OpenError as exc:
+                res.error = str(exc)
+                return res
+            except OSError as exc:
+                res.error = f"open failed: {exc.strerror or exc}"
+                return res
+            self.target = (hwnd, name, asked) if hwnd else None
+            if kind == "dialog":
+                emit("step", text=cmd.as_written[:500])
+                dialog = await asyncio.to_thread(winapps.front_dialog)
+                buttons = ", ".join(dialog[1]) if dialog and dialog[1] else "see the screen"
+                res.error = (f'"{asked}" has a dialog open ("{name}"), now in front: click one of its '
+                             f'buttons ({buttons}) first. ' + SOFT)
+                return res
+            res.opened_app, res.opened_kind = name, kind
+            res.posted_t, res.injected = self.clock.now(), True
+            emit("step", text=cmd.as_written[:500])
+            return res
+
+        def focus(self):
+            """None when keys may go out now; else why they were not sent."""
+            hwnd, name, _ = self.target
+            if not winapps.user32.IsWindow(hwnd):
+                self.target = None
+                return None
+            if winapps.same_app(hwnd) or winapps.bring_front(hwnd, 1.0):
+                return None
+            return (f'keys not sent: "{name}" is not in front any more. Click into the window you want '
+                    f'to type in, or write open "{name}" again.')
+
+    class DesktopBrain(Brain):
+        def _stop_on_refused(self, cmd, why):
+            # A line the executor turned down before sending anything: tell
+            # the model, skip the rest of the turn, keep the run.
+            if why.endswith(SOFT):
+                self._refused_turn = True
+                return
+            super()._stop_on_refused(cmd, why)
 
     trace("run: display+listen")
     executor = DesktopExecutor(make_input_backend(True), clock, stop, live=True)
     gate = SafetyGate(decider, confirm=approve, live=True, confirmations=False, platform="windows")
-    brain = Brain(provider=provider, decider=decider, ring=ring, executor=executor, gate=gate,
+    brain = DesktopBrain(provider=provider, decider=decider, ring=ring, executor=executor, gate=gate,
                   clock=clock, killswitch=stop, printer=trace,
                   config=BrainConfig(max_turns=40, max_seconds=600, dry_run=False, verify_done=False,
-                                     stop_at_done=True,
+                                     stop_at_done=True, windows_open=True,
                                      language="tr", platform="windows"))
     trace("run: executor+gate+brain")
     brain.hints.append(STAY_DONE)
     brain.hints.append(BRIEF)
+    brain.hints.append(ONE_REPLY)
     # A near-live feed: the brain sees an action's effect within a fifth of a second.
     capture = Capturer(make_backend(), display, clock, ring, fps=FPS, max_edge=1280,
                        on_capture_lost=lambda: stop.trigger("Görüntü kaybedildi."))
@@ -186,7 +296,7 @@ async def run(req, prepared=None):
     try:
         if monitor.error:
             raise RuntimeError("Windows durdurma kancası kurulamadı.")
-        executor.user_event_count = lambda: monitor.user_events
+        executor.user_event_count = lambda: monitor.user_takeovers
         if stop.stopped:
             raise RuntimeError(stop.reason)
         await asyncio.to_thread(capture.capture_once)
@@ -202,7 +312,9 @@ async def run(req, prepared=None):
                 executing.cancel()
                 break
             await asyncio.sleep(.04)
-        if stop.stopped:
+        if stop.stopped and executor.reclosed:
+            emit("end", status="done", text=f"{executor.reclosed} kapatıldı.")
+        elif stop.stopped:
             emit("end", status="stopped", text=stop.reason)
         else:
             status, text = outcome(executing.result(), brain.said)

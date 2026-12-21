@@ -20,7 +20,7 @@ if ($Runtime) {
     & $py "$PSScriptRoot\package.py" $Repo $stage $cache
     if($LASTEXITCODE){throw "Runtime failed"}
 }
-foreach ($name in "bridge.py","speech.py") {
+foreach ($name in "bridge.py","speech.py","winapps.py") {
     Copy-Item -LiteralPath "$PSScriptRoot\$name" -Destination "$stage\engine\$name"
 }
 $fw="$env:windir\Microsoft.NET\Framework64\v4.0.30319"

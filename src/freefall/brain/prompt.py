@@ -136,6 +136,19 @@ OPEN_COMMAND_LINE = (
     "copy X Y W H              (copy that part of the screenshot to the clipboard as a picture; paste it with press cmd+v)\n"
 )
 
+# The Windows app (clients/windows/native) runs `open "Name"` itself: it
+# switches to an open window or starts the app and waits until its window is
+# in front, so the model can type into it in the same reply.
+_WIN_START_LINE = _WINDOWS_SHORTCUTS.splitlines()[0]
+_WIN_OPEN_LINES = """- To open or switch to an app, folder, file or link, write open "Name" with the name shown in the Start menu (open "Not Defteri", open "Hesap Makinesi", open "Google Chrome", open "Downloads", open "https://example.com"). It brings an already open window to the front instead of starting a second one, and returns only once that window is in front, so write the next lines for it in the same reply. Never use the Start menu (press win) or alt+tab for this.
+- ctrl+l focuses the browser address bar, ctrl+t opens a new tab."""
+_WIN_TURN_LINE = "- End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog)."
+_WIN_OPEN_TURN_LINE = (
+    "- End the turn after anything that changes the screen a lot (loading a page, a dialog). "
+    "After open \"Name\" its window is already in front: go on in the same reply."
+)
+WIN_OPEN_COMMAND_LINE = 'open "Name"               (open or switch to an app, folder, file or link; waits until it is in front)\n'
+
 # Background mode acts inside one app at a time without the user's focus or
 # pointer. Said every turn, because a model's habit is Spotlight first.
 BACKGROUND_HINT = (
@@ -259,6 +272,7 @@ def system_prompt(
     platform: str | None = None,
     language: str = "",
     app_client: bool = False,
+    windows_open: bool = False,
     draw: bool = True,
     draw_visible: bool = False,
 ) -> str:
@@ -266,6 +280,8 @@ def system_prompt(
 
     app_client: the Freefall app executes the lines (it has `open "Name"`):
     on macOS the prompt lists it and stops suggesting Spotlight.
+    windows_open: the Windows app runs `open "Name"` (clients/windows/native):
+    on Windows the prompt lists it and stops suggesting the Start menu.
 
     pointer: add the `point "..."` line. Its instruction carries no
     coordinates, so it reads the same in every space.
@@ -285,6 +301,12 @@ def system_prompt(
     if app_client and not guide and platform == "macos":
         prompt = prompt.replace(_MAC_SPOTLIGHT_LINE, _MAC_OPEN_LINES).replace(
             "wait MS ", OPEN_COMMAND_LINE + "wait MS ", 1
+        )
+    if windows_open and not guide and platform == "windows":
+        prompt = (
+            prompt.replace(_WIN_START_LINE, _WIN_OPEN_LINES)
+            .replace("wait MS ", WIN_OPEN_COMMAND_LINE + "wait MS ", 1)
+            .replace(_WIN_TURN_LINE, _WIN_OPEN_TURN_LINE)
         )
     if not draw:
         prompt = prompt.replace(DRAW_SECTION, "")
