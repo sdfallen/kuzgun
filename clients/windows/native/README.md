@@ -29,6 +29,8 @@ Enter'dan ilk fare/klavye eylemine ölçülen süre (boş test penceresine yazma
 
 Satranç oynaması istendiğinde model chess.com’un bilgisayara karşı sayfasını açıp oyunu başlatır ve `open "chess engine"` ile tahtayı `chess_play.py` dosyasına bırakır. Bu dosya tahtayı ekrandan okur, hamleyi yerel Stockfish’e seçtirir ve oynar (hamle başına yaklaşık 0,6 sn, model çağrısı yok). Yalnızca başlığı bilgisayara karşı oyunu gösteren sayfada ve başlangıç konumundan çalışır; insanlara karşı çalışmaz. Deneme: `bench_browser.py oyun`. Geliştirme klasöründe `stockfish/stockfish.exe` gerekir (depoya eklenmez).
 
+Düz sol tıklamalar Windows dokunma girdisiyle yapılır (`finger.py`); kullanıcının faresi yerinde kalır. Eski programlarda Windows imleci dokunulan yere taşır, Freefall birkaç milisaniye içinde geri koyar. Sağ tık, çift tık, sürükleme, üzerine gelme, kaydırma ve 10 saniye içinde aynı yere yapılan ikinci tıklama gerçek fareyle yapılır; kaydırma ve çift tıktan sonra imleç eski yerine döner.
+
 Tüm animasyonlar 60 FPS hedefli WPF zaman çizelgeleriyle çalışır ve yalnızca dönüşüm ile saydamlığı değiştirir. Smoke testi çalışma sırasında saniyedeki kare sayısını ölçer.
 
 ## Kaynak ve Windows karşılıkları

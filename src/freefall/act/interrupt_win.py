@@ -7,6 +7,7 @@ by the shared UserInputMonitor.handle logic.
 
 from __future__ import annotations
 
+import time
 import ctypes
 import threading
 from ctypes import wintypes
@@ -65,6 +66,13 @@ class MSLLHOOKSTRUCT(ctypes.Structure):
     ]
 
 
+# Windows turns a touch into mouse events for older apps and marks them so.
+# Right after a tap of ours (time.monotonic) they are ours, not the user's.
+TOUCH_MARK = 0xFF515700
+tapped_at = float("-inf")
+TAP_ECHO_S = 1.0
+
+
 HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
 
 
@@ -80,7 +88,10 @@ def mouse_event(wparam: int, info: MSLLHOOKSTRUCT) -> tuple[str, bool] | None:
     kind = MOUSE_KINDS.get(wparam)
     if kind is None:
         return None
-    return kind, int(info.dwExtraInfo) == OUR_TAG
+    extra = int(info.dwExtraInfo)
+    ours = extra == OUR_TAG or (
+        extra & 0xFFFFFF00 == TOUCH_MARK and time.monotonic() - tapped_at < TAP_ECHO_S)
+    return kind, ours
 
 
 def _api():

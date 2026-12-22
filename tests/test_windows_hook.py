@@ -24,6 +24,18 @@ def test_keyboard_event_filtering():
     assert key_event(WM_KEYDOWN, info) == ("key_down", 0x1B, True)
 
 
+def test_mouse_events_windows_makes_of_our_touch_are_ours(monkeypatch):
+    from freefall.act import interrupt_win as I
+
+    info = I.MSLLHOOKSTRUCT()
+    info.dwExtraInfo = 0xFF515783
+    assert I.mouse_event(I.WM_LBUTTONDOWN, info) == ("mouse_down", False)  # the user's own touchscreen
+    monkeypatch.setattr(I, "tapped_at", I.time.monotonic())
+    assert I.mouse_event(I.WM_LBUTTONDOWN, info) == ("mouse_down", True)
+    info.dwExtraInfo = 0
+    assert I.mouse_event(I.WM_LBUTTONDOWN, info) == ("mouse_down", False)  # the user's mouse
+
+
 def test_mouse_event_filtering():
     from ctypes import wintypes
 

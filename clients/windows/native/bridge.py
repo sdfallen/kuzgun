@@ -248,6 +248,7 @@ async def run(req, prepared=None):
     from freefall.act.backend import make_input_backend
     from freefall.act.events import OSEvent
     from freefall.act.executor import ExecResult, Executor, INPUT_VERBS
+    from finger import Finger
     from freefall.act.mapping import Mapping
     from freefall.commands import ELEMENT_VERBS, MUTATING, Command, element_describe, quote
     from freefall.brain.loop import chord_keys, global_shortcut
@@ -283,6 +284,28 @@ async def run(req, prepared=None):
             # Apps this task closed with alt+f4: they stay closed. A quick model
             # read the closing window as still open and opened it again.
             self.closed = set()
+            self.finger = Finger(self.backend)
+            self.tapped = None  # (x, y, time) of the last tap
+
+        async def _post_events(self, res):
+            """A plain click is a tap of Freefall's own finger, so the user's
+            mouse stays where it is. The rest needs the mouse; after a scroll
+            or a double click the cursor goes back to the user."""
+            verb, args = res.command.verb, res.command.args
+            if verb == "click" and args.get("button", "left") == "left" and args.get("count", 1) == 1 \
+                    and not self.held.keys and not self.held.button and not self.killswitch.stopped:
+                at = (int(res.events[0].x), int(res.events[0].y))
+                # The same place again soon: the tap may have done nothing there.
+                again = self.tapped and self.tapped[:2] == at and time.monotonic() - self.tapped[2] < 10
+                self.tapped = (*at, time.monotonic())
+                if not again and await asyncio.to_thread(self.finger.tap, *at):
+                    self.pointer = at
+                    return
+            self.finger.settle()
+            home = self.finger.cursor()
+            await super()._post_events(res)
+            if verb in ("scroll", "double") and not self.held.button and not res.error:
+                self.finger.put(home)
 
         async def execute(self, cmd, frame):
             if frame is not None and frame.seq == self.link_seq and cmd.verb in MUTATING:
@@ -384,6 +407,8 @@ async def run(req, prepared=None):
                 return screen.grab(display, 1 << 16).convert("L")
 
             def click(x, y):
+                if self.finger.tap(display.x + x, display.y + y):
+                    return
                 for kind in ("mouse_move", "mouse_down", "mouse_up"):
                     self.backend.post(OSEvent(kind, display.x + x, display.y + y))
                     time.sleep(.012)
@@ -499,6 +524,7 @@ async def run(req, prepared=None):
     finally:
         trace(f"run: user input events={monitor.user_events} takeovers={monitor.user_takeovers}")
         executor.release_all()
+        executor.finger.settle(wait=True)
         capture.stop()
         monitor.stop()
         if executing:
