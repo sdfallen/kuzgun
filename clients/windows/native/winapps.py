@@ -15,6 +15,7 @@ import subprocess
 import threading
 import time
 import unicodedata
+import winreg
 from ctypes import wintypes
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -84,6 +85,23 @@ FOLDERS = {
     "desktop": "Desktop", "masaustu": "Desktop", "pictures": "Pictures", "resimler": "Pictures",
     "music": "Music", "muzik": "Music", "videos": "Videos", "videolar": "Videos",
 }
+
+
+# FOLDERS value -> its name under User Shell Folders (OneDrive moves these).
+_SHELL = {"Desktop": "Desktop", "Documents": "Personal", "Pictures": "My Pictures", "Music": "My Music",
+          "Videos": "My Video", "Downloads": "{374DE290-123F-4565-9164-39C4925E467B}"}
+
+
+def known_folder(name: str) -> str:
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as key:
+            path = os.path.expandvars(winreg.QueryValueEx(key, _SHELL[name])[0])
+            if os.path.isdir(path):
+                return path
+    except OSError:
+        pass
+    return os.path.join(os.path.expanduser("~"), name)
 
 
 def fold(text: str) -> str:
@@ -344,6 +362,81 @@ def ready(hwnd: int, timeout_s: float = READY_WAIT_S) -> None:
             kernel32.CloseHandle(h)
 
 
+# ------------------------------------------------------------ files, folders
+_last_dir = ""  # the folder opened last: its files are meant first
+
+
+def find_item(text: str) -> str | None:
+    """The file or folder the user means by a bare name: in the folder opened
+    last, on the desktop, or in Documents, Downloads, Pictures, Music, Videos."""
+    want = fold(re.split("['\u2019]", text)[0])
+    if not want:
+        return None
+    roots = [_last_dir, known_folder("Desktop"), os.path.join(os.environ.get("PUBLIC", ""), "Desktop"),
+             *map(known_folder, ("Documents", "Downloads", "Pictures", "Music", "Videos"))]
+    begins = None
+    for root in roots:
+        try:
+            names = os.listdir(root) if root else []
+        except OSError:
+            continue
+        for name in names:
+            if want in (fold(name), fold(os.path.splitext(name)[0])):
+                return os.path.join(root, name)
+            if len(want) > 3 and not begins and fold(name).startswith(want + " "):
+                begins = os.path.join(root, name)
+    return begins
+
+
+def path_of(text: str) -> str | None:
+    """The existing path `text` names, or None."""
+    # The model's "C:\temp" arrives with a tab in it.
+    text = text.strip().strip('"').strip().replace("\t", "\\t").replace("\n", "\\n")
+    folder = FOLDERS.get(fold(text))
+    path = known_folder(folder) if folder else os.path.expandvars(os.path.expanduser(text))
+    if not os.path.isabs(path):
+        head, _, tail = path.replace("/", "\\").partition("\\")  # Desktop\\Jarvis config
+        base = FOLDERS.get(fold(head)) if tail else None
+        if not base:
+            return find_item(text)
+        path = os.path.join(known_folder(base), tail)
+    return os.path.normpath(path) if os.path.exists(path) else find_item(os.path.basename(path))
+
+
+def _shown_name(path: str) -> str:
+    """The name Explorer shows: "Masaüstü" for ...\\Desktop."""
+    class Info(ctypes.Structure):
+        _fields_ = [("icon", wintypes.HANDLE), ("index", ctypes.c_int), ("attributes", wintypes.DWORD),
+                    ("name", wintypes.WCHAR * 260), ("type", wintypes.WCHAR * 80)]
+    info = Info()
+    ok = ctypes.windll.shell32.SHGetFileInfoW(path, 0, ctypes.byref(info), ctypes.sizeof(info), 0x200)
+    return info.name if ok and info.name else os.path.basename(path)
+
+
+def _open_path(path: str) -> tuple[str, str, int | None]:
+    global _last_dir
+    is_dir = os.path.isdir(path)
+    _last_dir = path if is_dir else os.path.dirname(path)
+    name, front = _shown_name(path), foreground()
+    want = fold(name)
+
+    def window():
+        # "Belgeler", on Windows 11 "Belgeler - Dosya Gezgini"; "notlar.txt - Not Defteri"
+        for hwnd, title, exe, _ in windows():
+            if fold(title).startswith(want) and (not is_dir or exe == "explorer.exe"):
+                return hwnd, title
+        return None
+    hit = window() if want else None
+    if not hit:
+        before = {w[0] for w in windows()} | {front}
+        os.startfile(path)
+        _wait(lambda: window() or _new_front(before, want, ""), OPEN_WAIT_S)
+        hit = window() or _new_front(before, want, "")
+    if hit:
+        bring_front(hit[0])
+    return "folder" if is_dir else "file", name, hit[0] if hit else None
+
+
 # ---------------------------------------------------------------------- open
 class OpenError(RuntimeError):
     pass
@@ -373,19 +466,11 @@ def open_target(text: str) -> tuple[str, str, int | None]:
     if URL.match(text):
         os.startfile(text if not text.lower().startswith("www.") else "https://" + text)
         return "url", text, None
-    path = os.path.expandvars(os.path.expanduser(text))
-    folder = FOLDERS.get(fold(text))
-    if folder:
-        path = os.path.join(os.path.expanduser("~"), folder)
-    if os.path.isabs(path) and os.path.exists(path):
-        kind = "folder" if os.path.isdir(path) else "file"
-        before = {w[0] for w in windows()} | {foreground()}
-        os.startfile(path)
-        name = os.path.basename(path.rstrip("\\/")) or path
-        hit = _wait_for(before, fold(name), "", OPEN_WAIT_S)
-        return kind, name, hit[0] if hit else None
-
     name, app_id, exe_hint = _app(text)
+    # An app named exactly so comes before a file, a file before a similar app name.
+    if not app_id or fold(name) != ALIASES.get(fold(text), fold(text)):
+        if path := path_of(text):
+            return _open_path(path)
     want = fold(name)
     hit = find_window(name, exe_hint)
     if hit:

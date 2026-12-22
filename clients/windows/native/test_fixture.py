@@ -195,6 +195,33 @@ def test_open_names():
     assert not winapps._matches("not defteri", "", "Not defteri ipuçları - Google Chrome", "chrome.exe")
 
 
+def test_folder_is_found_and_read(tmp_path, monkeypatch):
+    import zipfile
+    import reading
+    import winapps
+    from freefall.commands import Command, parse_line
+    monkeypatch.setattr(winapps, "known_folder", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(winapps, "_last_dir", "")
+    box = tmp_path / "Desktop" / "Jarvis config"
+    (box / "node_modules").mkdir(parents=True)
+    (box / "node_modules" / "x.js").write_text("GIZLI_KALABALIK", encoding="utf-8")
+    (box / "main.py").write_text('"""Sesli asistanı başlatır."""\n' + "x = 1\n" * 900 + "def dinle():\n    pass\n", encoding="utf-8")
+    (box / ".env").write_text("API_KEY=cok-gizli", encoding="utf-8")
+    (box / "eski.txt").write_bytes("Şifreli değil, çağrı listesi".encode("cp1254"))
+    (box / "resim.png").write_bytes(b"\x89PNG\0\0")
+    with zipfile.ZipFile(box / "not.docx", "w") as z:
+        z.writestr("word/document.xml", "<w:p><w:t>Toplantı notu</w:t></w:p>")
+    for name in ("Jarvis config", "jarvis config'i", "Masaüstü/Jarvis config", str(box)):
+        assert winapps.path_of(name) == str(box), name
+    assert winapps.path_of("Poyraz") is None
+    text = reading.contents(str(box))
+    for part in ("Sesli asistanı başlatır", "def dinle", "çağrı listesi", "Toplantı notu", "resim.png"):
+        assert part in text, part
+    assert "cok-gizli" not in text and "GIZLI_KALABALIK" not in text
+    assert "Sesli" in reading.contents(str(box / "main.py"))
+    assert isinstance(parse_line(r'open "C:\\Users\\me\\Desktop"'), Command)
+
+
 def test_windows_prompt_has_open():
     from freefall.brain.prompt import system_prompt
     plain = system_prompt("pixels", platform="windows")

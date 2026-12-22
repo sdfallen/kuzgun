@@ -204,7 +204,8 @@ def main():
                BENCH_HIDDEN=json.dumps(hidden), BENCH_PROFILE=profile)
     good = total = 0
     try:
-        for name, page, task, check in TASKS:
+        # A name given more than once runs that often.
+        for name, page, task, check in [t for t in TASKS for _ in range(sys.argv[1:].count(t[0]) or 1)]:
             if name not in (sys.argv[1:] or [t[0] for t in TASKS if t[0] != "oyun"]):
                 continue
             old = [t["id"] for t in tabs()]

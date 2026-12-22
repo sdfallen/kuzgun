@@ -23,6 +23,8 @@ Uygulama olmayan bir ad ("Poyraz'ı aç", "Poyraz'a yaz") kişi, sohbet, şarkı
 
 Claude Code kurulu değilse hapın altında **Kur**, giriş yapılmamışsa **Giriş yap** düğmesi çıkar (`signin.py`). Kurulum resmî `https://claude.ai/install.ps1` betiğiyle, giriş `claude auth login` ile tarayıcıda yapılır; Freefall parolayı veya anahtarı görmez.
 
+Bir klasörü ya da dosyayı incelemesi istendiğinde (özel bir kalıp gerekmez) model onu açar ve içindeki metni diskten ister (`reading.py`); dosyaların ne işe yaradığını kısaca yazar. Adlar masaüstünde ve kullanıcının klasörlerinde aranır. Metin, kod ve Word/Excel/PowerPoint dosyaları okunur; PDF ve resimler okunmaz. Okunan metin (en çok yaklaşık 36.000 karakter) seçili modele gider; `.env` ve anahtar dosyaları okunmaz.
+
 Kısa ve bilinen istekler ekran görüntüsü ve model olmadan hemen yapılır (`quick.py`): sesi aç/kıs/kapat ya da "sesi yüzde 40 yap", müziği durdur/devam ettir, sonraki şarkı, bir uygulamayı aç/kapat, yeni sekme, sekmeyi kapat, geri dön, sayfayı yenile, masaüstünü göster, ekran görüntüsü al, saat kaç. Yalnızca bütün cümle eşleşirse; gerisi modele gider.
 
 Bas-konuş: kısayolu basılı tut, konuş, bırak; istek kendiliğinden gönderilir. Konuşma, hazır bekleyen motorda çevrimdışı ve söylenirken çözülür. Küçük Türkçe model uzun cümlelerde yanılabilir; planlayıcıya isteğin sesle geldiği söylenir.

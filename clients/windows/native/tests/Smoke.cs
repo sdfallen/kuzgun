@@ -113,6 +113,11 @@ partial class Desktop {
         await Task.Delay(Caption.ReadMs(essay)-3000);
         Require(overlay.Caption.IsVisible&&overlay.Caption.Opacity>0,"long message still readable ("+essay.Length+" chars, "+Caption.ReadMs(essay)/1000+" s after typing)");
         ShotOf(overlay.Caption,"caption");
+        // A folder summary: many lines, all of them on the screen.
+        overlay.Say("Bu klasör bir asistanın kaynak kodu.\n"+string.Concat(Enumerable.Repeat("- system_controller.py: dosya, komut ve sistem işlemlerini yürütür\n",11)),Below());
+        await Until(()=>!overlay.Caption.Typing,20000);
+        Require(overlay.Caption.Top>=0&&overlay.Caption.Top+overlay.Caption.ActualHeight<=SystemParameters.WorkArea.Bottom+1,"folder summary fits on the screen ("+(int)overlay.Caption.ActualHeight+" px)");
+        ShotOf(overlay.Caption,"summary");
         // The agent cursor glides between targets at the display's frame rate.
         overlay.Cursor.Appear(Dock());
         int hop=0;
