@@ -269,6 +269,10 @@ def find_window(name: str, exe_hint: str = "") -> tuple[int, str] | None:
     return None
 
 
+def front_title() -> str:
+    return _title(foreground())
+
+
 def foreground() -> int:
     return int(user32.GetForegroundWindow() or 0)
 
@@ -465,6 +469,7 @@ def _shown_name(path: str) -> str:
         _fields_ = [("icon", wintypes.HANDLE), ("index", ctypes.c_int), ("attributes", wintypes.DWORD),
                     ("name", wintypes.WCHAR * 260), ("type", wintypes.WCHAR * 80)]
     info = Info()
+    ctypes.windll.ole32.CoInitializeEx(None, 2)  # without it the name is the one on the disk; once per thread is enough
     ok = ctypes.windll.shell32.SHGetFileInfoW(path, 0, ctypes.byref(info), ctypes.sizeof(info), 0x200)
     return info.name if ok and info.name else os.path.basename(path)
 

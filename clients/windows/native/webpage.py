@@ -84,6 +84,26 @@ def _fetch(url: str, into: dict) -> None:
         into["done"] = True
 
 
+def video(words: str, newest: bool = False) -> str:
+    """The address of the first YouTube video for `words`, or of the newest one of that channel; else of the results."""
+    import httpx
+    results = "https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(words)
+    first = re.compile(r'"channelRenderer":\{"channelId":"(UC[\w-]+)"' if newest else r'"videoRenderer":\{"videoId":"([\w-]{11})"')
+    try:
+        with httpx.Client(follow_redirects=True, timeout=5, headers=HEADERS) as web:
+            with web.stream("GET", results) as r:
+                source, end, hit = "", time.monotonic() + FETCH_S, None
+                for part in r.iter_text(1 << 16):
+                    source = source[-200:] + part
+                    if (hit := first.search(source)) or time.monotonic() > end:
+                        break
+            if hit and newest:
+                hit = re.search(r"<yt:videoId>([\w-]{11})<", web.get("https://www.youtube.com/feeds/videos.xml?channel_id=" + hit[1]).text)
+    except httpx.HTTPError:
+        hit = None
+    return "https://www.youtube.com/watch?v=" + hit[1] if hit else results
+
+
 def _bare(source: str, url: str) -> dict:
     """What a page's HTML says without its scripts: title, text and links."""
     title = re.search(r"(?is)<title[^>]*>(.*?)</title>", source)
@@ -301,10 +321,10 @@ def find(start: str | None, wanted: str, stopped) -> str:
     other, the most promising links and page 2, 3, 4... first. The best page is
     then shown in the browser. Raises OSError with a reason for the model."""
     import httpx
-    if not start:
-        start = snapshot(browser() or 0).get("url") or ""
-        if not start.startswith("http"):
-            raise OSError("no web page is in front")
+    front = snapshot(browser() or 0).get("url") or ""
+    start = start or front
+    if not start.startswith("http"):
+        raise OSError("no web page is in front")
     words = {_stem(w) for w in winapps.fold(wanted).split() if len(w) > 1}
     host = urllib.parse.urlsplit(start).netloc.removeprefix("www.")
     end, seen, pages, waiting = time.monotonic() + FIND_S, {start.split("#")[0]}, [], {}
@@ -324,6 +344,9 @@ def find(start: str | None, wanted: str, stopped) -> str:
             r = web.get(url)
             return _bare(r.text, str(r.url)) if r.is_success and "html" in r.headers.get("content-type", "") else None
         todo = [(9.0, start)]
+        if front.startswith("http") and front != start and urllib.parse.urlsplit(front).netloc.removeprefix("www.") == host:
+            todo.append((8.9, front))  # the address a model writes for a site is not always one of its pages
+            seen.add(front.split("#")[0])
         while (todo or waiting) and time.monotonic() < end and not stopped():
             todo.sort(key=lambda t: -t[0])
             while todo and len(waiting) < 8 and len(pages) + len(waiting) < FIND_PAGES:

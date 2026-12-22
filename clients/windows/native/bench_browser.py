@@ -239,6 +239,16 @@ TASKS = [
     ("fiyat", "about:blank", "Python'un en son sürümü hangisi, ne zaman çıktı? resmi sitesinden bak", lambda s: seen("python.org")),
     # A whole game on chess.com against its computer; minutes long, so only when named.
     ("oyun", "about:blank", "satranç oyna bakalım", lambda s: "kazandım" in s),
+    # Everyday requests on the real web and in the shell; only when named.
+    ("cal", "about:blank", "YouTube'dan lofi hip hop aç, çalsın", lambda s: seen("youtube.com", "watch")),
+    ("harita", "about:blank", "Ankara'dan İzmir'e arabayla yol ne kadar sürer, haritada göster", lambda s: seen("maps") and "sa" in s),
+    ("cevir", local + "text", "bu sayfadaki duyuruyu İngilizceye çevir", lambda s: "meeting" in s.lower()),
+    ("urun", "about:blank", "Trendyol'da 8 GB DDR3L SODIMM ram ara, en ucuzunu bul", lambda s: "TL" in s),
+    ("klasor", "about:blank", "Belgeler klasöründe freefall-deneme-klasor adında yeni bir klasör oluştur",
+     lambda s: os.path.isdir(os.path.expanduser("~/Documents/freefall-deneme-klasor"))),
+    ("indirilen", "about:blank", "İndirilenler klasöründeki en yeni dosya hangisi?", lambda s: s),
+    ("haber", "about:blank", "bugünün en önemli 3 haberini özetle", lambda s: len(s) > 120),
+    ("video", "about:blank", "YouTube'da Barış Özcan'ın en son videosunu aç", lambda s: seen("youtube.com", "watch")),
     ("tetris", "about:blank", "tetris oyna", lambda s: "satır sildim" in s),
     ("2048", "about:blank", "2048 oyna", lambda s: "yaptım" in s),
     ("kapat", local + "text", "Chrome'u kapat", lambda s: not tabs()),
@@ -275,7 +285,7 @@ def main():
     try:
         # A name given more than once runs that often.
         for name, page, task, check in [t for t in TASKS for _ in range(sys.argv[1:].count(t[0]) or 1)]:
-            if name not in (sys.argv[1:] or [t[0] for t in TASKS if t[0] not in ("oyun", "2048", "ddr", "win11", "maxram", "fiyat")]):
+            if name not in (sys.argv[1:] or [t[0] for t in TASKS if t[0] not in ("oyun", "2048", "tetris", "cal", "harita", "cevir", "urun", "klasor", "indirilen", "haber", "video", "ddr", "win11", "maxram", "fiyat")]):
                 continue
             old = [t["id"] for t in tabs()]
             if old:

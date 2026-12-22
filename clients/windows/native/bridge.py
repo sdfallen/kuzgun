@@ -51,7 +51,12 @@ FIND = ("To reach something in a page, document or list that is not on the scree
         "step by step and do not use ctrl+f: write the one line scroll to \"its text\" (a few words exactly as they are "
         "written there; it goes up and down, any distance, at once) and click it in the next reply. "
         "To search on a site, open its results address directly "
-        "(open \"https://www.youtube.com/results?search_query=...\").")
+        "(open \"https://www.trendyol.com/sr?q=...\"). "
+        "To play a song, a kind of music or a video: play \"its words\", and the newest video of a channel: "
+        "play newest \"channel\" (it opens on YouTube and plays by itself; say done in the same reply). "
+        "A way from one place to another, its time and distance: open \"https://www.google.com/maps/dir/FROM/TO/\", a place: "
+        "open \"https://www.google.com/maps/search/PLACE\"; no done yet: the next reply reads the time and distance off "
+        "the map and tells them.")
 CONTROLS = ("When the context lists elements, use press #N and type #N for every control in the list, never its "
             "pixel coordinates. For a dropdown (combobox): press #N, type the option's name, press return.")
 WAITING = ("When the next step depends on someone or something else (an opponent's move, a download, an answer, \"when X "
@@ -191,6 +196,7 @@ REMEMBER = re.compile(r"(remember|forget) (.+)", re.I | re.S)
 WAIT = re.compile(r"wait (?:for (?P<what>.+)|until (?P<h>\d{1,2})[:.](?P<m>\d{2}).*|(?P<n>\d+) ?(?P<unit>second|minute|hour)s?)", re.I)
 PACES = (0, .4, 1.2)
 TYPING_S = 1.2  # the user has finished typing after this long without a key
+PLAY = re.compile(r"play video (newest )?(.+)", re.I)
 FIND_ON = re.compile(r"find (.+?) on (this site|https?://\S+)", re.I)
 SPOKEN = ("The request was spoken and written down by a small offline recognizer: words may be misheard, split or "
           "joined (\"yenibiris ekmeği acı\" is \"yeni bir sekme aç\"). Read it aloud in your head and do what the "
@@ -370,7 +376,9 @@ async def until_change(ring, seq, timeout):
 
 
 OFFICE_DIALOGS = ({"control", "h"}, {"control", "1"}, {"f5"})
-WAITED_S, TYPED_S, REACTS_S = .05, .4, .9
+WAITED_S, TYPED_S, REACTS_S, PAGE_S = .05, .4, .9, 4.0
+# The browser's title until the page has one of its own: none, or the address.
+LOADING = re.compile(r"$|(untitled|adsız|new tab|yeni sekme|about:blank)\b|\S*[./]\S* [-–—] ", re.I)
 DIALOG_S = 2.0  # one that Office opens for the first time comes from the disk
 FILE_DIALOGS = ({"control", "s"}, {"control", "o"}, {"control", "shift", "s"}, {"f12"})
 
@@ -521,6 +529,7 @@ async def run(ticket, prepared):
             self.only_results = self.sent_back = False  # the last thing read was a search's result list
             self.read_before, self.latest, self.gist = [], "", ""  # see keep()
             self.just_read = False  # the last line was for a text: no change of the screen to wait for
+            self.opened_page = False
 
         async def _post_events(self, res):
             """A plain click is a tap of Freefall's own finger, so the user's
@@ -567,6 +576,7 @@ async def run(ticket, prepared):
                 res.error = ("not shown: you have only read a list of search results. Read the best one or two of those "
                              'pages first (open "contents of link N"), then answer from them. ' + SOFT)
                 return res
+            self.opened_page = False
             self.just_read = cmd.verb == "open" and bool(re.match(r"(contents of|find|search for|search the web for|web search) ", cmd.args["text"], re.I))
             if cmd.verb == "open" and (query := self.query(cmd.args["text"].strip())):
                 return await self.search(ExecResult(cmd), *query, frame)
@@ -699,6 +709,13 @@ async def run(ticket, prepared):
                 return await self.puzzle(res, asked, frame)
             if stroke := pen.LINE.fullmatch(asked.strip()):
                 return await self.paint(res, stroke, frame)
+            if play := PLAY.fullmatch(asked.strip()):
+                emit("step", text="play " + play[2])
+                asked = await asyncio.to_thread(webpage.video, play[2], bool(play[1]))
+                brain.feedback.append(
+                    f'YouTube shows what it has for "{play[2]}": choose there.' if "/results?" in asked else
+                    f'The {"newest video of" if play[1] else "first video for"} "{play[2]}" is open and plays by itself: '
+                    "nothing is left to click or check for that.")
             if key in self.closed and not await asyncio.to_thread(winapps.is_open, asked):
                 # Reopening what this task closed: a quick model read the closing
                 # window as still open. Say so once; a second open is meant.
@@ -707,6 +724,7 @@ async def run(ticket, prepared):
                              f'request was to close it, write done; open it again only if the user asked '
                              f'to reopen it. ' + SOFT)
                 return res
+            self.title_before = winapps.front_title()
             slides = key.endswith("powerpoint") and not await asyncio.to_thread(winapps.is_open, asked)
             try:
                 kind, name, hwnd = await asyncio.to_thread(winapps.open_target, asked)
@@ -726,11 +744,13 @@ async def run(ticket, prepared):
                              f'buttons ({buttons}) first. ' + SOFT)
                 return res
             res.opened_app, res.opened_kind = name, kind
+            self.opened_page = kind == "url"
             self.slide_box = 0 if slides else None  # the text box of a new presentation that takes the keys, from 0
             self.acted_seq, self.expects_dialog = started, False
             self.acted_on = frame.seq if frame else None
             res.posted_t, res.injected = self.clock.now(), True
-            emit("step", text=cmd.as_written[:500])
+            if not play:
+                emit("step", text=cmd.as_written[:500])
             return res
 
         async def read(self, res, name, frame):
@@ -779,6 +799,10 @@ async def run(ticket, prepared):
                 trace(f"  not read {str(name)[:120]}: {exc}")
                 return res
             self.only_results = bool(webpage.SEARCH.search(text[:400])) and text.startswith("Page ")
+            if wanted.strip() and text.startswith("Page ") and not self.only_results and not any(
+                    w in winapps.fold(text) for w in reading.words_of(wanted)):
+                text += (f'\nNothing about "{wanted.strip()}" is on this page. Do not go through the site page by page: '
+                         f'open "find {wanted.strip()} on this site" looks through 60 pages at once.')
             return self.hand_over(res, text, frame)
 
         def subtitles(self, res, wanted):
@@ -1143,6 +1167,12 @@ async def run(ticket, prepared):
                 return False
             # How long the screen may take to show what the last line did, when nothing moves.
             last = self._last_mutating_cmd
+            if last and last.verb == "open" and executor.opened_page:
+                end = time.monotonic() + PAGE_S  # an empty tab tells the model nothing
+                while time.monotonic() < end and not stop.stopped and not ticket.changed.is_set() and (
+                        (title := winapps.front_title()) == executor.title_before or LOADING.match(title)):
+                    await asyncio.sleep(.05)
+                await until_change(ring, ring.seq, .8)
             self.cfg.app_response_timeout_s = (
                 WAITED_S if executor.waited else
                 REACTS_S if last and (last.verb in ("click", "double", "el_press") or "return" in last.args.get("keys", ())) else

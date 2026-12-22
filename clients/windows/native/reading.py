@@ -4,6 +4,7 @@ window has to be opened, scrolled and photographed file by file.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import time
@@ -11,7 +12,7 @@ import zipfile
 
 TOTAL = 36_000       # characters in one answer to the model, about 10k tokens
 WHOLE_FILE = 24_000  # one file asked for by itself
-WALK_FILES, WALK_S = 4000, 2.0
+WALK_FILES, WALK_S, HEADS_S = 4000, 2.0, 3.0  # HEADS_S: PDFs that come from the disk for the first time are slow
 # Made by tools, not by the user: named in the list, never read.
 SKIP = {"node_modules", "__pycache__", "venv", "env", "site-packages", "dist", "build", "target", "bin", "obj",
         "vendor", "$recycle.bin", "system volume information"}
@@ -143,10 +144,20 @@ def folder(path: str) -> str:
         if seen > WALK_FILES or time.monotonic() > end:
             lines.append("(a large folder: only the first part was listed)")
             break
-    out = [f'Folder "{path}"', *lines[:60]]
+    known = []
+    for _, _, _, _, file in files:
+        with contextlib.suppress(OSError):
+            known.append((os.path.getmtime(file), os.path.getsize(file), os.path.relpath(file, path)))
+    if len(known) > 5:
+        lines.insert(0, "Newest files: " + "; ".join(
+            f"{name} ({time.strftime('%d.%m.%Y %H:%M', time.localtime(at))})" for at, _, name in sorted(known, reverse=True)[:5]))
+        lines.insert(1, "Largest files: " + "; ".join(
+            f"{name} ({_size(size)})" for _, size, name in sorted(known, key=lambda k: -k[1])[:5]))
+    end = time.monotonic() + HEADS_S
+    out = [f'Folder "{path}"', *lines[:62]]
     left = TOTAL - sum(map(len, out))
     for data, depth, _, _, file in sorted(files):
-        if left < 200:
+        if left < 200 or time.monotonic() > end:
             out.append("(the other files were not read)")
             break
         rel = os.path.relpath(file, path)

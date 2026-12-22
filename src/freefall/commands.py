@@ -377,6 +377,8 @@ def parse_line(
         s = f'open "{s}"'
     elif mark := re.fullmatch(r'(box|circle|ellipse|highlight|label) "([^"]*)" (#?\d[\d ]*?)( [^\d ].*)?', s):
         s = f'{mark[1]} {mark[3]}' + (mark[4] if '"' in (mark[4] or "") else f' "{mark[2]}"{mark[4] or ""}')  # the label came first
+    elif play := re.fullmatch(r'play (newest )?"(.+)"', s):
+        s = f'open "play video {play[1] or ""}{play[2]}"'
     elif to := re.fullmatch(r'(scroll to|remember|forget) "(.+)"', s):
         s = f'open "{to[1]} {to[2]}"'
     m = re.match(r"([A-Za-z_]+)\b(.*)$", s)
