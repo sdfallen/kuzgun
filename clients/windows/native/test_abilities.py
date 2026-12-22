@@ -239,3 +239,76 @@ def test_what_to_listen_to(line, said, shown, mic):
     import captions
     m = captions.WANTED.fullmatch(line)
     assert (m["said"], m["shown"], bool(m["mic"])) == (said, shown, mic)
+
+
+def test_strokes_go_through_their_points():
+    import pen
+    from freefall.commands import parse_line
+    corners = [400, 350, 600, 350, 600, 480]
+    assert pen.points("", corners) == [(400, 350), (600, 350), (600, 480)]
+    curve = pen.points("smooth", [0, 0, 100, 50, 200, 0])
+    assert len(curve) > 20 and all(any(abs(x - a) < 1e-6 and abs(y - b) < 1e-6 for x, y in curve) for a, b in ((0, 0), (100, 50), (200, 0)))
+    ring = pen.points("circle", [50, 50, 20])
+    assert ring[0] == pytest.approx(ring[-1]) and all(abs((x - 50) ** 2 + (y - 50) ** 2 - 400) < 1e-6 for x, y in ring)
+    with pytest.raises(ValueError):
+        pen.points("", [1, 2, 3])
+    long = "paint smooth " + " ".join(str(n) for n in range(300, 500))
+    assert pen.LINE.fullmatch(parse_line(long).args["text"]) and pen.LINE.fullmatch("paint 10,20 30,40")
+
+
+def test_stroke_lets_go_of_the_button_when_broken_off():
+    import pen
+    sent = []
+    assert pen.stroke(sent.append, [(0, 0), (1, 1), (2, 2)], 0, lambda: len(sent) > 2) is False
+    assert [e.kind for e in sent] == ["mouse_move", "mouse_down", "mouse_drag", "mouse_up"]
+
+
+def test_a_shape_is_filled_row_under_row():
+    import pen
+    square = pen.rows([(0, 0), (40, 0), (40, 30), (0, 30), (0, 0)])
+    assert len(square) == 1 and {x for x, _ in square[0]} == {0, 40} and square[0][:4] == [(0, 2), (40, 2), (40, 4), (0, 4)]
+    # A U has two arms: one stroke down each, one for the part below.
+    arms = pen.rows([(0, 0), (10, 0), (10, 20), (30, 20), (30, 0), (40, 0), (40, 30), (0, 30)])
+    assert len(arms) == 3
+    for y in range(2, 20, 2):
+        assert not any(10 < x < 30 for line in arms for x, at in line if at == y)
+    line = pen.LINE.fullmatch("paint red filled circle 100 100 40")
+    assert (line["colour"], line["filled"], line["how"]) == ("red", "filled ", "circle ")
+    assert pen.LINE.fullmatch("paint #ff0000 1 2 3 4")["colour"] == "#ff0000" and pen.rgb("#ff1010") == pen.COLOURS["red"]
+    assert pen.LINE.fullmatch("paint smooth 1 2 3 4 5 6")["colour"] is None
+
+
+def test_text_goes_only_into_the_window_it_began_in(monkeypatch):
+    import keys
+    import winapps
+    front = [1]
+    monkeypatch.setattr(winapps, "foreground", lambda: front[0])
+    monkeypatch.setattr(winapps, "same_app", lambda hwnd, front=None: hwnd == winapps.foreground())
+    monkeypatch.setattr(winapps, "_exe", lambda pid: "app.exe")
+    monkeypatch.setattr(winapps, "_title", lambda hwnd: "Another")
+    typist, sent = keys.Typist(), []
+    monkeypatch.setattr(typist, "taken", lambda: True)
+    monkeypatch.setattr(typist, "_dispatch", lambda inputs: sent.append(len(inputs)) or (len(sent) == 2 and front.__setitem__(0, 2)))
+    with pytest.raises(keys.Elsewhere, match="Another.*40 characters"):
+        typist.write("a" * 70)
+    assert sent == [40, 40]  # a key down and up for each character
+    front[0] = 1
+    assert typist.write("abc", lambda: "stopped") == "stopped"
+
+
+def test_a_slow_window_keeps_its_last_list(monkeypatch):
+    import uia
+    import winapps
+    title = ["Paint"]
+    monkeypatch.setattr(winapps, "_exe", lambda pid: "mspaint.exe")
+    monkeypatch.setattr(winapps, "_title", lambda hwnd: title[0])
+    monkeypatch.setattr(winapps, "rect", lambda hwnd: (0, 0, 9, 9))
+    reader, waited = uia.Reader(), []
+    monkeypatch.setattr(reader, "ask", lambda words, wait: waited.append(wait))
+    assert reader.list(5) is None and waited == [uia.READ_S]
+    old = dict(id=1, els=[])
+    reader.lists[5] = (("Paint", (0, 0, 9, 9)), uia.time.monotonic(), old)
+    reader.took["mspaint.exe"] = 1700
+    assert reader.list(5) is old and waited[-1] == 0
+    title[0] = "Another picture"
+    assert reader.list(5) is None

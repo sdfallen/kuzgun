@@ -5,7 +5,8 @@ Each turn the planner gets them as an element table (`#4 button "Kaydet"
 instead of guessing pixels. freefall-uia.exe does the reading (managed UI
 Automation, one cached FindAll); this module keeps it running, maps its screen
 rects into the frame and checks an element is still there before a click.
-A read that misses its short budget leaves the turn on pixels alone.
+A window whose list takes longer than the short budget is not waited for: the
+turn goes on with its last list, or with pixels alone.
 """
 import asyncio
 import itertools
@@ -24,6 +25,7 @@ from freefall.elements import ElementStore, parse_table
 EXE = "freefall-uia.exe"
 READ_S = 0.4  # per turn; the model waits for it (a file dialog takes about 0.3)
 CHECK_S = 0.2  # per element line, just before its click
+OLD_S = 60  # a list older than this is not used in place of a new one
 MAX_LISTED = 80  # each line is prompt tokens, and tokens are latency
 ROLES = {"Edit": "textfield", "Hyperlink": "link", "ComboBox": "combobox", "SplitButton": "button"}
 FIELDS = {"textfield", "combobox"}  # listed even without a name
@@ -38,16 +40,19 @@ def _exe() -> str | None:
 
 
 class Reader:
-    """One freefall-uia.exe for this engine process, asked one line at a time.
-    A request still running (a huge web page) is not waited for: the next
-    one is skipped until its reply arrives."""
+    """One freefall-uia.exe for this engine process, asked one line of a kind
+    at a time. A request still running (a huge web page) is not waited for:
+    the next one of its kind is skipped until its reply arrives."""
 
     def __init__(self):
         self.proc = None
         self.ids = itertools.count(1)
         self.lock = threading.Lock()
-        self.pending = None  # id of the request without a reply yet
+        self.pending = {}  # kind: id of the request without a reply yet
         self.replies = {}
+        self.lists = {}  # window: (what it looked like, when, its last list); also of one that came late
+        self.took = {}  # app: ms its last list took
+        self.asked = None  # of the list being read: (window, app, what it looks like)
         self.arrived = threading.Condition(self.lock)
 
     def start(self) -> bool:
@@ -61,7 +66,7 @@ class Reader:
                                          stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
         except OSError:
             return False
-        self.pending = None
+        self.pending = {}
         threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
         return True
 
@@ -72,27 +77,49 @@ class Reader:
             except ValueError:
                 continue
             with self.arrived:
-                if reply.get("id") == self.pending:
-                    self.pending = None
-                    self.replies = {reply["id"]: reply}  # a late reply nobody waits for is dropped next time
+                for kind, n in list(self.pending.items()):
+                    if n == reply.get("id"):
+                        del self.pending[kind]
+                        self.replies = {**{i: r for i, r in self.replies.items() if i > n - 4}, n: reply}
+                        if kind == "list" and self.asked and "els" in reply:
+                            hwnd, exe, look = self.asked
+                            self.lists = {hwnd: (look, time.monotonic(), reply),
+                                          **{h: x for h, x in list(self.lists.items())[:7] if h != hwnd}}
+                            self.took[exe] = reply.get("ms", 0)
                 self.arrived.notify_all()
         with self.arrived:
-            self.pending = None
+            self.pending = {}
             self.arrived.notify_all()
 
     def ask(self, words: str, timeout_s: float) -> dict | None:
+        kind, _, rest = words.partition(" ")
         with self.arrived:
-            if self.pending is not None or not self.start():
+            if kind in self.pending or not self.start():
                 return None
             n = next(self.ids)
             try:
-                self.proc.stdin.write(f"{words.split(' ', 1)[0]} {n} {words.split(' ', 1)[1]}\n".encode())
+                self.proc.stdin.write(f"{kind} {n} {rest}\n".encode())
                 self.proc.stdin.flush()
             except OSError:
                 return None
-            self.pending = n
-            self.arrived.wait_for(lambda: n in self.replies or self.pending != n, timeout_s)
+            self.pending[kind] = n
+            self.arrived.wait_for(lambda: n in self.replies or self.pending.get(kind) != n, timeout_s)
             return self.replies.pop(n, None)
+
+    def list(self, hwnd: int) -> dict | None:
+        """The controls of a window: as they are now or, where reading them
+        takes too long, as they were a moment ago in the same window."""
+        exe = winapps._exe(winapps._pid(hwnd)).lower()
+        look = (winapps._title(hwnd), winapps.rect(hwnd))
+        if "list" not in self.pending:
+            self.asked = (hwnd, exe, look)
+        # A web page can change under the same title.
+        before = None if exe in winapps.BROWSERS else self.lists.get(hwnd)
+        if before and (before[0] != look or time.monotonic() - before[1] > OLD_S):
+            before = None
+        slow = self.took.get(exe, 0) > (READ_S * 500 if before else READ_S * 1500)
+        now = self.ask(f"list {hwnd}", 0 if slow else READ_S)
+        return now or (before[2] if before else None)
 
 
 reader = Reader()
@@ -170,7 +197,7 @@ def elements(reply: dict, mapping: Mapping, dialog: bool, task: str = "") -> lis
 def read_front(hwnd: int | None = None):
     """(window, the helper's reply) for the window in front, or the given one."""
     hwnd = hwnd or _front()
-    return hwnd, reader.ask(f"list {hwnd}", READ_S) if hwnd else None
+    return hwnd, reader.list(hwnd) if hwnd else None
 
 
 def read_table(mapping: Mapping, seq: int, task: str = "", early=None):

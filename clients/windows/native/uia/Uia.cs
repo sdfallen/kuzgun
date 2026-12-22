@@ -1,6 +1,7 @@
 // freefall-uia.exe: reads the clickable controls of one window through UI
 // Automation for the engine (uia.py). One request per stdin line, one JSON
-// line back, until stdin closes. Rects are physical screen pixels.
+// line back, until stdin closes. Rects are physical screen pixels. A list can
+// take seconds (Paint's ribbon), so it is read beside the other requests.
 //   list <id> <hwnd>   -> {"id":..,"ms":..,"els":[{"role","name","aid","x","y","w","h"}]}
 //   page <id> <hwnd>   -> {"id":..,"url","title","text","links":[[name, address]]} of the web page in it
 //   at <id> <x> <y>    -> {"id":..,"names":[name of the element there and its ancestors]}
@@ -43,10 +44,8 @@ static class Uia
         cache.Add(AutomationElement.ControlTypeProperty);
         cache.Add(AutomationElement.BoundingRectangleProperty);
         cache.Add(AutomationElement.IsKeyboardFocusableProperty);
-        string line;
-        while ((line = Console.ReadLine()) != null)
+        Action<string[]> answer = parts =>
         {
-            var parts = line.Split(' ');
             var reply = new Dictionary<string, object>();
             try
             {
@@ -57,8 +56,15 @@ static class Uia
                 else if (parts[0] == "at") reply["names"] = At(double.Parse(parts[2]), double.Parse(parts[3]));
             }
             catch (Exception e) { reply["error"] = e.GetType().Name + ": " + e.Message; }
-            Console.Out.WriteLine(json.Serialize(reply));
-            Console.Out.Flush();
+            var words = json.Serialize(reply);
+            lock (json) { Console.Out.WriteLine(words); Console.Out.Flush(); }
+        };
+        string line;
+        while ((line = Console.ReadLine()) != null)
+        {
+            var parts = line.Split(' ');
+            if (parts[0] == "list") System.Threading.ThreadPool.QueueUserWorkItem(_ => answer(parts));
+            else answer(parts);
         }
     }
 

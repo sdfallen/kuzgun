@@ -49,13 +49,19 @@ user32.IsWindowEnabled.argtypes = [wintypes.HWND]
 user32.GetLastActivePopup.argtypes = [wintypes.HWND]
 user32.GetLastActivePopup.restype = wintypes.HWND
 user32.EnumChildWindows.argtypes = [wintypes.HWND, WNDENUMPROC, wintypes.LPARAM]
+user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+user32.FindWindowExW.restype = wintypes.HWND
 user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 user32.WaitForInputIdle.argtypes = [wintypes.HANDLE, wintypes.DWORD]
 user32.WaitForInputIdle.restype = wintypes.DWORD
 dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
 
 GW_OWNER = 4
-GWL_EXSTYLE = -20
+GWL_EXSTYLE, GWL_STYLE = -20, -16
+WS_SYSMENU, WS_THICKFRAME, WS_MINIMIZEBOX = 0x00080000, 0x00040000, 0x00020000
+VK_ESCAPE, KEYEVENTF_KEYUP = 0x1B, 2
+OFFICE = {"excel.exe", "winword.exe", "powerpnt.exe"}
+BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "chromium.exe"}
 WS_EX_TOOLWINDOW = 0x80
 DWMWA_CLOAKED = 14
 SW_RESTORE = 9
@@ -64,6 +70,8 @@ SYNCHRONIZE = 0x00100000
 
 OPEN_WAIT_S = 6.0      # a cold app start (Store apps take ~2-4 s here)
 SWITCH_WAIT_S = 1.5
+START_PAGE_S = 10.0
+SPLASH_WAIT_S = 60.0   # a program that shows a picture while it starts
 READY_WAIT_S = 3.0     # a Store app's content shows ~0.7 s after its frame here
 POLL_S = 0.05
 BEHIND_S = 0.4          # an app normally takes the front this soon after its window shows
@@ -196,6 +204,19 @@ def _exe(pid: int) -> str:
         kernel32.CloseHandle(h)
 
 
+def rect(hwnd) -> tuple[int, int, int, int]:
+    """Left, top, right, bottom on the screen."""
+    r = wintypes.RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(r))
+    return r.left, r.top, r.right, r.bottom
+
+
+def _class(hwnd) -> str:
+    buf = ctypes.create_unicode_buffer(80)
+    user32.GetClassNameW(hwnd, buf, 80)
+    return buf.value
+
+
 def _title(hwnd) -> str:
     n = user32.GetWindowTextLengthW(hwnd)
     buf = ctypes.create_unicode_buffer(n + 1)
@@ -317,12 +338,44 @@ def _wait(test, timeout_s: float) -> bool:
         time.sleep(POLL_S)
 
 
+def splash(hwnd: int) -> bool:
+    """A picture shown while the program starts: nothing to close, size or minimize it with, and not the whole screen."""
+    left, _, right, _ = rect(hwnd)
+    return (not user32.GetWindowLongW(hwnd, GWL_STYLE) & (WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX)
+            and right - left < user32.GetSystemMetrics(0))
+
+
+def _start_page(hwnd: int, exe: str) -> None:
+    """Excel, Word and PowerPoint begin with a page to choose from: on to the empty document."""
+    end = time.monotonic() + START_PAGE_S
+    while exe in OFFICE and time.monotonic() < end and not _wait(lambda: " - " in _title(hwnd), .4):
+        if foreground() == hwnd:  # the page takes the key only once it is drawn
+            for up in (0, KEYEVENTF_KEYUP):
+                user32.keybd_event(VK_ESCAPE, 0, up, 0)
+
+
+def office_language() -> str:
+    """The language Office shows, like "tr-tr"; "" without Office."""
+    if not any(name in ("Excel", "PowerPoint", "Word") for name, _ in start_apps()):
+        return ""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Office\16.0\Common\LanguageResources") as key:
+            for name in ("UILanguageTag", "UISnapshotLanguages", "HelpLanguageTag"):
+                try:
+                    return str(winreg.QueryValueEx(key, name)[0]).split(";")[0].lower()
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return "en-us"
+
+
 def _new_front(before: set[int], want: str, exe_hint: str):
     """The window in front once it belongs to what was opened. `before` holds
     the window that was in front at the start too (it can be a dialog, which
     windows() leaves out): that one is never the opened app."""
     front = foreground()
-    if not front or front in before:
+    if not front or front in before or splash(front):
         return None
     title, exe = _title(front), _exe(_pid(front))
     if _matches(want, exe_hint, title, exe) or (exe != "freefall.exe" and title):
@@ -499,7 +552,8 @@ def open_target(text: str) -> tuple[str, str, int | None]:
         raise OpenError(f'"{name}" was started but its window did not come to the front within '
                         f"{OPEN_WAIT_S:.0f} s; look at the screen before typing")
     ready(hit[0])
-    return "app", hit[1], hit[0]
+    _start_page(hit[0], _exe(_pid(hit[0])))
+    return "app", _title(hit[0]) or hit[1], hit[0]
 
 
 def _wait_for(before: set[int], want: str, exe_hint: str, timeout_s: float):
@@ -511,7 +565,7 @@ def _wait_for(before: set[int], want: str, exe_hint: str, timeout_s: float):
             # Its window is there but Windows kept it behind (focus-stealing
             # prevention): bring it forward now, not when the time is up.
             for hwnd, title, exe, _ in windows():
-                if hwnd not in before and _matches(want, exe_hint, title, exe):
+                if hwnd not in before and _matches(want, exe_hint, title, exe) and not splash(hwnd):
                     if time.monotonic() - seen.setdefault(hwnd, time.monotonic()) > BEHIND_S and bring_front(hwnd, .3):
                         hit = hwnd, title
                     break
@@ -519,7 +573,12 @@ def _wait_for(before: set[int], want: str, exe_hint: str, timeout_s: float):
             found.append(hit)
         return bool(hit)
 
-    if _wait(test, timeout_s):
+    end = time.monotonic() + SPLASH_WAIT_S
+    while not _wait(test, timeout_s):
+        # A big program shows its picture for as long as it takes.
+        if time.monotonic() > end or not ((front := foreground()) and front not in before and splash(front)):
+            break
+    if found:
         return found[-1]
     # Started but not activated (focus-stealing prevention): bring it forward.
     hit = find_window(want, exe_hint) if want else None

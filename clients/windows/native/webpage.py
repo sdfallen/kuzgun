@@ -20,7 +20,6 @@ import reading
 import uia
 import winapps
 
-BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "chromium.exe"}
 LOAD_S = 11.0
 FETCH_S = 25.0
 GRACE_S = 0.7  # after the bare page is there, the browser gets this much longer to show more than it
@@ -40,7 +39,7 @@ _reader = uia.Reader()  # its own: a slow page must not hold up the element tabl
 
 def browser() -> int | None:
     """The browser window nearest the front."""
-    return next((hwnd for hwnd, _, exe, _ in winapps.windows() if exe in BROWSERS), None)
+    return next((hwnd for hwnd, _, exe, _ in winapps.windows() if exe in winapps.BROWSERS), None)
 
 
 def snapshot(hwnd: int, timeout_s: float = 4.0) -> dict:

@@ -475,9 +475,9 @@ class Brain:
         self.feedback: list[str] = []
         self.transcript: list[str] = []
         self.hints: list[str] = []
-        # Rules that hold for the whole run: part of the system prompt, which a
-        # provider can keep cached, not of every turn's message.
-        self.standing: list[str] = []
+        # The client's own system prompt for the whole run, the same text a
+        # waiting planner process was started with. None: built each turn.
+        self.system: str | None = None
         # Hints that go to the model but stay out of run logs (the user's memory).
         self.private_hints: list[str] = []
         self.timings: list[ActionTiming] = []
@@ -1793,7 +1793,7 @@ class Brain:
         self.feedback = []
         images = list(frames) + self.extra_images
         self.extra_images = []
-        prompt = system_prompt(
+        prompt = self.system or system_prompt(
             self.space,
             pointer=self.pointer is not None and not self.cfg.guide,
             # The Windows app keeps one system prompt for every turn: a planner
@@ -1807,7 +1807,6 @@ class Brain:
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
         )
-        prompt = "\n".join([prompt, *self.standing])
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "

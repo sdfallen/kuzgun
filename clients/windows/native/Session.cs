@@ -186,6 +186,7 @@ partial class Desktop {
         case "sudoku": return "Sudoku çözüyor  "+rest;
         case "chess": return "Satranç oynuyor  "+rest;
         case "read": return "Okuyor  "+rest;
+        case "paint": return "Çiziyor…";
         case "captions": return rest=="off"?"Altyazıyı kapatıyor":"Altyazıyı açıyor";
         case "find": return "Araştırıyor  "+rest;
         case "open": return "Açıyor  "+rest.Trim('"');

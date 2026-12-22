@@ -137,6 +137,42 @@ SOUND = ("Freefall hears what this PC plays (a video, a call, a stream, a lesson
          "They stay on while the user goes on. To take notes without showing words: notes en. Add from the microphone "
          "when people in the room are meant. captions off ends it. What was said so far (for a summary, notes, an answer): "
          "open \"contents of the sound\", then answer from it or type it where the user wants it.")
+OFFICE = """Excel, PowerPoint and Word: open "Excel" (just that name) brings an empty document that takes keys at once. Do the whole work by keys in that same reply, without clicking in the ribbon, and end that reply with done: Freefall types reliably, do not check it.
+Excel starts in A1. A whole table is one type line, \\t to the next cell, \\n to the next row:
+type "Ay\\tSatış\\nOcak\\t120\\nŞubat\\t150\\nToplam\\t{sum}\\n"
+A column chart of the cells A1:B3 (without the total row), also for a table that is there already:
+press f5
+type "A1:B3\\n"
+press alt+f1
+done "Grafik hazır."
+PowerPoint starts in the title of slide 1. Every text box is a type line of its own; press ctrl+return goes to the next box, and after the last box to a new slide:
+open "PowerPoint"
+type "Title of the talk"
+press ctrl+return
+type "Subtitle"
+press ctrl+return
+type "Title of slide 2"
+press ctrl+return
+type "First point\\nSecond point\\nThird point"
+press ctrl+return
+type "Title of slide 3"
+press ctrl+return
+type "First point\\nSecond point\\nThird point"
+done "Sunum hazır."
+Write real content: 3 to 5 short, true points on each slide. In Word type the text, \\n for a new paragraph."""
+FORMULAS_TR = ("Office is Turkish here: formulas have Turkish names (TOPLA, ORTALAMA, EĞER, MAK, MİN, BAĞ_DEĞ_SAY, DÜŞEYARA), ; "
+               "between arguments and a comma for decimals. Bold is ctrl+k and italic ctrl+t (not ctrl+b, ctrl+i).")
+DRAG_LINE = "\ndrag X1 Y1 X2 Y2\n"
+PAINT_LINES = """paint X1 Y1 X2 Y2 X3 Y3 ...                          (draw in a paint program or on a whiteboard: one pen stroke through all the points)
+paint smooth X1 Y1 X2 Y2 X3 Y3 ...  |  paint circle X Y R  |  paint ellipse X Y W H
+paint red filled X1 Y1 X2 Y2 X3 Y3 ...              (in Paint: a colour, and filled, before any of the shapes above)
+"""
+DRAWING = """To draw a picture in a paint program or on a whiteboard, use paint lines, never drag or box (box only marks the screen). When the program is not open yet, the whole reply is open "Paint": the next screenshot shows its canvas. Each is one pen stroke through all its points (screenshot pixels, inside the canvas), at once; send the whole drawing in one reply, with as many as it needs:
+paint brown filled 400 350 600 350 600 480 400 480 400 350
+paint red filled 380 350 500 260 620 350
+paint gold filled circle 700 300 40
+paint black smooth 300 280 340 250 380 280 420 250
+The first is a line with corners (end at the first point to close it), smooth a curve. Plan the picture first: large, in proportion, parts that touch, details last. In Paint the brush is ready: click no tool and no colour, the words in the line do that ({colours}), and use colours unless the user wants a plain drawing. What is drawn later lies on top: large things first (sky, ground), details last. In another program click the colour, then draw."""
 REMEMBER = re.compile(r"(remember|forget) (.+)", re.I | re.S)
 WAIT = re.compile(r"wait (?:for (?P<what>.+)|until (?P<h>\d{1,2})[:.](?P<m>\d{2}).*|(?P<n>\d+) ?(?P<unit>second|minute|hour)s?)", re.I)
 TYPING_S = 1.2  # the user has finished typing after this long without a key
@@ -202,20 +238,31 @@ def pointer(events):
 
 
 def planner_prompt():
-    """(the whole system prompt, the rules of this app in it). The same text
-    for every task: the CLI process waiting for the next one is started with
-    it, and the model provider keeps it cached."""
-    from freefall.brain.prompt import system_prompt
+    """The whole system prompt with the rules of this app. The same text for
+    every task: the CLI process waiting for the next one is started with it,
+    and the model provider keeps it cached."""
+    from freefall.brain.prompt import DRAW_IN_APP, system_prompt
     import memory
+    import pen
     import winapps
     rules = [STAY_DONE, BRIEF, ONE_REPLY, SAVE, FIND, CONTROLS, NAMES, READING, WAITING, TEACH, MEMORY, CHESS, PUZZLES, SOUND]
+    if office := winapps.office_language():
+        turkish = office.startswith("tr")
+        rules.append(OFFICE.replace("{sum}", "=TOPLA(B2:B3)" if turkish else "=SUM(B2:B3)") + ("\n" + FORMULAS_TR if turkish else ""))
     if chats := [n for n, _ in winapps.start_apps() if MESSENGERS.search(n)]:
         rules.append(f"Messaging apps on this PC (open one of these, not its website): {', '.join(chats)}.")
     if kept := memory.lines():
         rules.append("The user's own standing wishes. Follow every one of them in every task and in every text you show "
                      "(say, answer, done), before the style rules above:\n- " + "\n- ".join(kept))
     prompt = system_prompt("pixels", elements=True, language="tr", platform="windows", windows_open=True)
-    return "\n".join([prompt, *rules]), rules
+    by_mouse = DRAW_IN_APP.split("\n")[0]  # one straight drag after another, a few in a turn
+    assert by_mouse in prompt
+    colours = ", ".join(c for c in pen.COLOURS if "grey" not in c)
+    prompt = prompt.replace(by_mouse, "- You can draw. " + DRAWING.replace("{colours}", colours))
+    # In the list of lines too: a model writes the ones it finds there.
+    assert prompt.count(DRAG_LINE) == 1
+    prompt = prompt.replace(DRAG_LINE, DRAG_LINE.rstrip("\n") + "                                      (move something)\n" + PAINT_LINES)
+    return "\n".join([prompt, *rules])
 
 
 async def prepare(model):
@@ -231,7 +278,7 @@ async def prepare(model):
     import freefall.brain, freefall.act.executor, freefall.capture.capturer, freefall.audio  # noqa: F401
     import winapps
     winapps.warm()  # the Start-menu app list, for open "Name"
-    prompt, _ = await asyncio.to_thread(planner_prompt)
+    prompt = await asyncio.to_thread(planner_prompt)
     import pcinfo
     pcinfo.warm()  # the parts of this PC, for questions about it
     import quick  # noqa: F401
@@ -279,11 +326,11 @@ def asked(task):
 
 async def instant(action):
     """A whole known phrase done without a model (quick.py); True when it was."""
-    from freefall.act.backend import make_input_backend
+    from keys import Typist
     from freefall.act.executor import Executor
     from freefall.clock import SessionClock
     from freefall.commands import parse_line
-    executor = Executor(make_input_backend(True), SessionClock(), live=True)
+    executor = Executor(Typist(), SessionClock(), live=True)
 
     def press(keys):
         return asyncio.run(executor.execute(parse_line("press " + keys), None)).injected
@@ -307,6 +354,8 @@ async def until_change(ring, seq, timeout):
         seen = await ring.wait_for(lambda f: f.changed and f.seq > last, min(QUIET_S, left))
 
 
+OFFICE_DIALOGS = ({"control", "g"}, {"control", "h"}, {"control", "f"}, {"control", "1"}, {"control", "k"}, {"f5"})
+DIALOG_S = 2.0  # one that Office opens for the first time comes from the disk
 FILE_DIALOGS = ({"control", "s"}, {"control", "o"}, {"control", "shift", "s"}, {"f12"})
 
 
@@ -401,7 +450,7 @@ async def run(ticket, prepared):
     uia.behind = int(req.get("front") or 0)
     # The controls are read while the screen is captured, not after it.
     early = asyncio.ensure_future(asyncio.to_thread(uia.read_front))
-    from freefall.act.backend import make_input_backend
+    from keys import Typist
     from freefall.act.events import OSEvent
     from freefall.act.executor import ExecResult, Executor, INPUT_VERBS
     from finger import Finger
@@ -421,6 +470,8 @@ async def run(ticket, prepared):
     from freefall.providers import chatgpt
     from freefall.safety import SafetyGate
     import captions
+    import keys
+    import pen
     import reading
     import webpage
     trace("run: imports")
@@ -437,6 +488,8 @@ async def run(ticket, prepared):
         acted_on = None  # the frame of the last reply that did something
         acted_seq, expects_dialog = 0, False  # the newest frame before its last input; that input was ctrl+s or the like
         shown = None  # the middle of the last thing marked on the screen
+        slide_box = None  # see open()
+        ink = None  # the colour picked last in Paint
         # How a chess game ended: the model wrote its own done before the first move.
         game_over = None
 
@@ -467,6 +520,19 @@ async def run(ticket, prepared):
                     return
             self.finger.settle()
             home = self.finger.cursor()
+            if verb == "type":
+                count = self.user_event_count or int
+                before = count()
+
+                def interrupted():
+                    return ("stopped by kill switch" if self.killswitch.stopped else
+                            "typing interrupted by user input" if count() != before else None)
+                try:
+                    res.error = await asyncio.to_thread(self.backend.write, args["text"], interrupted)
+                except keys.Elsewhere as exc:
+                    res.error = f"typing stopped: {exc}. Look at the screen before you go on. " + SOFT
+                    trace("  " + res.error)
+                return
             await super()._post_events(res)
             if verb in ("scroll", "double") and not self.held.button and not res.error:
                 self.finger.put(home)
@@ -558,8 +624,33 @@ async def run(ticket, prepared):
                 else:
                     await until_change(ring, self.acted_seq, cmd.args["ms"] / 1000)
                 cmd = Command("wait", dict(ms=0), cmd.raw, cmd.index)
-            before = ring.seq
+            if cmd.verb == "type" and self.slide_box is not None and not self.slide_box % 2 and "\n" in cmd.args["text"].strip():
+                # A slide's title and text written as one: they are two boxes.
+                title, _, text = cmd.args["text"].strip().partition("\n")
+                for line in (Command("type", dict(text=title), cmd.raw, cmd.index), parse_line("press ctrl+return", index=cmd.index),
+                             Command("type", dict(text=text), cmd.raw, cmd.index)):
+                    result = await self.execute(line, frame)
+                    if not result.injected:
+                        break
+                result.command = cmd
+                return result
+            if cmd.verb == "type" and self.slide_box == 1 and "\n" in cmd.args["text"].strip():
+                # The first slide got no subtitle: this is the next slide.
+                await self.execute(parse_line("press ctrl+return", index=cmd.index), frame)
+                return await self.execute(cmd, frame)
+            before, front = ring.seq, winapps.foreground()
             result = await super().execute(cmd, frame)
+            if result.injected and cmd.verb == "press":
+                chord = chord_keys(cmd.args["keys"])
+                if chord in OFFICE_DIALOGS and winapps._exe(winapps._pid(front)) in winapps.OFFICE:
+                    await asyncio.to_thread(winapps._wait, lambda: winapps.foreground() != front, DIALOG_S)
+                elif chord & {"control", "option"}:  # the next line may be for what it opens
+                    self.backend.into = 0
+                    await asyncio.to_thread(self.backend.taken)
+                if self.slide_box is not None:
+                    self.slide_box = self.slide_box + 1 if chord == {"control", "return"} else None
+            elif cmd.verb in ("click", "double", "drag"):
+                self.slide_box = self.ink = None
             if result.injected and cmd.verb in INPUT_VERBS - {"wait"}:
                 emit("step", text=cmd.as_written[:500], at=pointer(result.events))
                 self.acted_seq = before
@@ -583,6 +674,8 @@ async def run(ticket, prepared):
                 return await self.chess(res)
             if key.startswith(("2048 engine", "sudoku ")):
                 return await self.puzzle(res, asked, frame)
+            if stroke := pen.LINE.fullmatch(asked.strip()):
+                return await self.paint(res, stroke, frame)
             if key in self.closed and not await asyncio.to_thread(winapps.is_open, asked):
                 # Reopening what this task closed: a quick model read the closing
                 # window as still open. Say so once; a second open is meant.
@@ -591,6 +684,7 @@ async def run(ticket, prepared):
                              f'request was to close it, write done; open it again only if the user asked '
                              f'to reopen it. ' + SOFT)
                 return res
+            slides = key.endswith("powerpoint") and not await asyncio.to_thread(winapps.is_open, asked)
             try:
                 kind, name, hwnd = await asyncio.to_thread(winapps.open_target, asked)
             except winapps.OpenError as exc:
@@ -609,6 +703,7 @@ async def run(ticket, prepared):
                              f'buttons ({buttons}) first. ' + SOFT)
                 return res
             res.opened_app, res.opened_kind = name, kind
+            self.slide_box = 0 if slides else None  # the text box of a new presentation that takes the keys, from 0
             self.acted_seq, self.expects_dialog = started, False
             self.acted_on = frame.seq if frame else None
             res.posted_t, res.injected = self.clock.now(), True
@@ -835,6 +930,60 @@ async def run(ticket, prepared):
             res.posted_t, res.injected = self.clock.now(), True
             return res
 
+        async def paint(self, res, line, frame):
+            how, colour = (line["how"] or "").strip().lower(), line["colour"]
+            try:
+                m = Mapping.for_frame(frame)
+                through = [m.to_global(x, y) for x, y in pen.points(how, [float(n) for n in re.findall(r"-?[\d.]+", line["at"])])]
+                if line["filled"] and through[0] != through[-1]:
+                    through.append(through[0])
+            except ValueError as exc:
+                res.error = f"not drawn: {exc}. " + SOFT
+                return res
+            into, count = winapps.foreground(), self.user_event_count or int
+            area = await asyncio.to_thread(pen.canvas, into)
+            if area and not all(area[0] <= x < area[2] and area[1] <= y < area[3] for x, y in through):
+                (x, y), (right, bottom) = m.to_shot(*area[:2]), m.to_shot(*area[2:])
+                res.error = (f"not drawn: it leaves the canvas, which goes from {x} {y} to {right} {bottom}. What was drawn "
+                             "before it stays: draw the whole picture inside the canvas (ctrl+z takes a stroke back). " + SOFT)
+                return res
+            before, home = count(), self.finger.cursor()
+
+            def stopped():
+                return self.killswitch.stopped or count() != before or not winapps.same_app(into)
+
+            def draw():
+                if colour and pen.rgb(colour) != self.ink:
+                    if not (area and (at := pen.swatch(pen.rgb(colour), (*winapps.rect(into)[:3], area[1])))):
+                        return None
+                    pen.stroke(self.backend.post, [at], 0, stopped)
+                    self.ink = pen.rgb(colour)
+                pause = pen.PAINT_S if area else pen.POINT_S
+                filling = pen.rows(through) if line["filled"] else []
+                whole = all(pen.stroke(self.backend.post, one, pause, stopped) for one in [through, *filling])
+                self.backend.into = into
+                self.backend.taken()
+                for _ in range(2 if area and self.ink else 0):
+                    time.sleep(.05)  # what it has drawn is on the screen
+                    if not whole or not (again := pen.missed(filling, self.ink)):
+                        break
+                    whole = all(pen.stroke(self.backend.post, one, pen.POINT_S / 2, stopped) for one in again)
+                    self.backend.taken()
+                return whole
+            self.finger.settle()
+            whole = await asyncio.to_thread(draw)
+            self.finger.put(home)
+            if whole is None:
+                res.error = "not drawn: colour words work in Paint alone. Click the colour here first, then draw without the word. " + SOFT
+                return res
+            if not whole:
+                res.error = "the stroke was broken off: the user or another window came in between. Look at the screen. " + SOFT
+                return res
+            emit("step", text="paint", at=dict(x=int(through[-1][0]), y=int(through[-1][1]), click=False))
+            self.target, self.acted_seq, self.acted_on = None, ring.seq, frame.seq if frame else None
+            res.posted_t, res.injected = self.clock.now(), True
+            return res
+
         async def puzzle(self, res, asked, frame):
             """2048 or a Sudoku, played here from the screen."""
             import mss
@@ -920,13 +1069,13 @@ async def run(ticket, prepared):
                     f'to type in, or write open "{name}" again. ' + SOFT)
 
     class DesktopBrain(Brain):
-        told = ""
+        told = ()  # the hints of this turn alone
 
         async def _turn(self, turn):
             # One conversation holds all that was read; another turn's model has to be told again.
-            self.hints[:] = [h for h in self.hints if h != self.told]
-            self.told = "" if getattr(provider, "remembers", False) else executor.gist
-            self.hints += [self.told] if self.told else []
+            self.hints[:] = [h for h in self.hints if h not in self.told]
+            self.told = [h for h in ("" if getattr(provider, "remembers", False) else executor.gist, self.canvas()) if h]
+            self.hints += self.told
             if ticket.added:
                 self.hear()
             # The user speaks up: what this turn has not done yet is dropped at once.
@@ -943,6 +1092,15 @@ async def run(ticket, prepared):
             self.executor.release_all()
             self._done_summary = None
             return 0, True
+
+        def canvas(self):
+            area, frames = pen.canvas(winapps.foreground()), ring.latest(1)
+            if not area or not frames:
+                return ""
+            m = Mapping.for_frame(frames[-1])
+            (x, y), (right, bottom) = m.to_shot(*area[:2]), m.to_shot(*area[2:])
+            return (f"The canvas goes from {x} {y} to {right} {bottom} in the screenshot (x to {right}, y to {bottom}): "
+                    "nothing drawn outside it is kept.")
 
         def hear(self):
             text = " ".join(ticket.added)
@@ -971,7 +1129,7 @@ async def run(ticket, prepared):
             super()._stop_on_refused(cmd, why)
 
     trace("run: display+listen")
-    executor = DesktopExecutor(make_input_backend(True), clock, stop, live=True)
+    executor = DesktopExecutor(Typist(), clock, stop, live=True)
     gate = SafetyGate(decider, confirm=approve, live=True, confirmations=False, platform="windows")
     brain = DesktopBrain(provider=provider, decider=decider, ring=ring, executor=executor, gate=gate,
                   clock=clock, killswitch=stop, printer=trace, elements=uia.LiveElements(ring, asked(task), early),
@@ -979,7 +1137,7 @@ async def run(ticket, prepared):
                                      stop_at_done=True, windows_open=True,
                                      language="tr", platform="windows"))
     trace("run: executor+gate+brain")
-    brain.standing = (await asyncio.to_thread(planner_prompt))[1]
+    brain.system = await asyncio.to_thread(planner_prompt)
     if req.get("spoken"):
         brain.hints.append(SPOKEN)
     # A near-live feed: the brain sees an action's effect within a fifth of a second.
@@ -1105,7 +1263,7 @@ class Engine:
         emit("idle", n=ticket.n)
         if rest := getattr(self.provider, "rest", None):
             try:
-                await rest((await asyncio.to_thread(planner_prompt))[0])
+                await rest(await asyncio.to_thread(planner_prompt))
             except Exception as exc:  # the next task starts one itself
                 trace(f"rest: {exc!r}")
 

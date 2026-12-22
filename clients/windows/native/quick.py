@@ -19,7 +19,6 @@ from uuid import UUID
 import winapps
 
 user32 = winapps.user32
-BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe"}
 VOLUME_STEP = 0.10
 VK_NEXT, VK_PREVIOUS, VK_WIN, VK_PRINT = 0xB0, 0xB1, 0x5B, 0x2C
 WM_CLOSE, WM_APPCOMMAND, APP_PLAY, APP_PAUSE = 0x10, 0x319, 46, 47
@@ -138,7 +137,7 @@ def _keys(say, *vks):
 
 def _chord(keys, say, browser=False):
     def run(press):
-        if browser and winapps._exe(winapps._pid(winapps.foreground())) not in BROWSERS:
+        if browser and winapps._exe(winapps._pid(winapps.foreground())) not in winapps.BROWSERS:
             return None
         return say if press(keys) else None
     return run
