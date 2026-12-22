@@ -6,6 +6,8 @@ import sys
 import subprocess
 from types import SimpleNamespace
 
+import pytest
+
 
 def test_outcome():
     from bridge import outcome
@@ -30,6 +32,40 @@ def test_validate():
         except ValueError:
             continue
         raise AssertionError(bad)
+
+
+def test_find_on_a_site_reads_its_pages_at_once(monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import webpage
+    pages = {"/1": '<title>Shop 1</title><a href="/2">2</a><a href="/about">About</a>',
+             "/2": '<title>Shop 2</title><a href="/item7">Mavi &ccedil;elik termos</a>',
+             "/about": "<title>About</title>We sell things.",
+             "/item7": "<title>Mavi çelik termos</title><p>Fiyat: 437 TL</p>"}
+
+    class Site(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = pages.get(self.path)
+            self.send_response(200 if body else 404)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write((body or "").encode())
+
+        def log_message(self, *a):
+            pass
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    shown = []
+    monkeypatch.setattr(webpage.os, "startfile", shown.append)
+    monkeypatch.setattr(webpage, "browser", lambda: None)
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        text = webpage.find(base + "/1", "mavi termosu", lambda: False)
+        assert "437 TL" in text and shown == [base + "/item7"]
+        with pytest.raises(OSError, match="nothing about it"):
+            webpage.find(base + "/1", "kirmizi bisiklet", lambda: False)
+    finally:
+        server.shutdown()
 
 
 def test_claude_cli_env_is_standalone():
@@ -63,26 +99,26 @@ def test_claude_cli_primed_before_the_task(tmp_path):
                     sys.executable, "-c", FAKE_CLI % (warmup_fails and len(started) == 1),
                     stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
                 claude_cli._LIVE.add(proc)
-                self._spare_key = self._prompt_file(system)[1]
-                return proc
+                return claude_cli.Talk(proc, self._prompt_file(system)[1])
 
         p = Fake("m", exe="x", workdir=str(tmp_path))
-        (tmp_path / p._prompt_file("rules")[0].name).write_text("rules", encoding="utf-8")
-        await p.warm()
+        await p.warm("rules")
         if prime:
             p.prime()
             p.prime()  # typing began: the same warm-up, not another one
         out = []
         for _ in range(2):
             out.append("".join([t async for t in p.stream([Message("system", "rules"), Message("user", "go")])]))
+        await p.rest("rules")  # the next task starts a conversation of its own
+        out.append("".join([t async for t in p.stream([Message("system", "rules"), Message("user", "go")])]))
         await claude_cli.close_all()
         return out, len(started)
 
-    # The warm-up's own reply never reaches the planner, and only turn 1 has it before.
-    assert asyncio.run(replies(False, False)) == (["message 1", "message 1"], 3)
-    assert asyncio.run(replies(True, False)) == (["message 2", "message 1"], 3)
+    # A task is one conversation; the warm-up's own reply never reaches the planner.
+    assert asyncio.run(replies(False, False)) == (["message 1", "message 2", "message 1"], 2)
+    assert asyncio.run(replies(True, False)) == (["message 2", "message 3", "message 1"], 2)
     # A warm-up that fails costs a fresh process, never the task.
-    assert asyncio.run(replies(True, True))[0] == ["message 1", "message 1"]
+    assert asyncio.run(replies(True, True))[0] == ["message 1", "message 2", "message 1"]
 
 
 def test_chess_board_is_read_from_the_screen():

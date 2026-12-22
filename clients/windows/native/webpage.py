@@ -6,6 +6,7 @@ is fetched once more and read page by page: browsers show those as pictures.
 """
 from __future__ import annotations
 
+import concurrent.futures as futures
 import html
 import io
 import os
@@ -21,6 +22,9 @@ import winapps
 BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "chromium.exe"}
 LOAD_S = 11.0
 FETCH_S = 25.0
+GRACE_S = 0.7  # the browser may take this much longer than the bare page
+FIND_S, FIND_PAGES = 6.0, 60  # one search through a site
+HEADERS = {"User-Agent": "Mozilla/5.0", "Accept-Language": "tr,en;q=0.8"}
 MAX_BYTES = 60 << 20
 TEXT, LINKS = 9000, 40
 SEARCH = re.compile(r"//(www\.)?(google|bing|duckduckgo|yandex)\.[a-z.]+/", re.I)
@@ -53,8 +57,7 @@ def _fetch(url: str, into: dict) -> None:
     import httpx
     try:
         data, end = bytearray(), time.monotonic() + FETCH_S  # bytes would be copied whole for each chunk
-        with httpx.stream("GET", url, follow_redirects=True, timeout=10,
-                          headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "tr,en;q=0.8"}) as r:
+        with httpx.stream("GET", url, follow_redirects=True, timeout=10, headers=HEADERS) as r:
             r.raise_for_status()
             kind = r.headers.get("content-type", "").lower()
             likely = "pdf" in kind or urllib.parse.urlsplit(str(r.url)).path.lower().endswith(".pdf")
@@ -67,13 +70,25 @@ def _fetch(url: str, into: dict) -> None:
         if into["pdf"]:
             into["pages"] = reading.pdf_pages(io.BytesIO(data))
         elif "html" in kind or "text" in kind or b"<html" in data[:2000].lower():
-            text = re.sub(r"(?is)<(script|style|noscript|svg)\b.*?</\1>|<!--.*?-->", " ", data.decode("utf-8", "replace"))
-            text = re.sub(r"(?i)<(br|/p|/div|/li|/tr|/h\d)\b[^>]*>", "\n", text)
-            into["text"] = html.unescape(re.sub(r"<[^>]+>", " ", text))
+            page = _bare(data.decode("utf-8", "replace"), str(r.url))
+            into["done_at"] = time.monotonic()
+            into.update(page)
     except Exception as exc:  # a page that cannot be fetched can still be read from the browser
         into["error"] = str(exc)[:160] or type(exc).__name__
     finally:
         into["done"] = True
+
+
+def _bare(source: str, url: str) -> dict:
+    """What a page's HTML says without its scripts: title, text and links."""
+    title = re.search(r"(?is)<title[^>]*>(.*?)</title>", source)
+    text = re.sub(r"(?is)<(script|style|noscript|svg|head)\b.*?</\1>|<!--.*?-->", " ", source)
+    links = [[html.unescape(re.sub(r"<[^>]+>", " ", name)), urllib.parse.urljoin(url, html.unescape(to))]
+             for to, name in re.findall(r"""(?is)<a\b[^>]*?\bhref\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""", text)]
+    signs_in = bool(re.search(r"""(?i)type\s*=\s*["']?password""", text))
+    text = re.sub(r"(?i)<(br|/p|/div|/li|/tr|/h\d)\b[^>]*>", "\n", text)
+    return dict(url=url, title=" ".join(html.unescape(title[1]).split()) if title else "", links=links,
+                text=html.unescape(re.sub(r"<[^>]+>", " ", text)), signs_in=signs_in)
 
 
 def _same(url: str, target: str) -> bool:
@@ -166,7 +181,10 @@ def read(url: str | None, words: set[str], stopped, opened: bool = False) -> str
                 last = size
         if time.monotonic() > end:
             break
-        time.sleep(.2)
+        if not wrapped and got.get("text") and time.monotonic() - got["done_at"] > GRACE_S and _enough(got, url):
+            shot = {k: got[k] for k in ("url", "title", "text", "links")}
+            break  # the browser is still drawing what is already known
+        time.sleep(.1)
     if len(shot.get("text") or "") < 200 < len(got.get("text") or ""):
         shot = dict(shot, url=url, text=got["text"])
     if not shot.get("text"):
@@ -175,9 +193,95 @@ def read(url: str | None, words: set[str], stopped, opened: bool = False) -> str
     return _page(shot.get("url") or url, shot, words)
 
 
+def _enough(got: dict, url: str) -> bool:
+    """Is the bare page the page itself, not a sign-in, a redirect or an empty shell for scripts?"""
+    return not got["signs_in"] and _same(got["url"], url) and len(_tidy(got["text"])) > 1500
+
+
+def _stem(word: str) -> str:
+    """Without most Turkish endings: "termosu" and "termoslar" are "termos"."""
+    return word[:max(5, len(word) - 3)] if len(word) > 5 else word
+
+
+def scheme(url: str) -> str:
+    """`url` with the scheme of the page in front when it is on the same site:
+    browsers hide it, so the model has to guess."""
+    now = urllib.parse.urlsplit(snapshot(browser() or 0, 1.5).get("url") or "")
+    at = urllib.parse.urlsplit(url)
+    return at._replace(scheme=now.scheme).geturl() if now.scheme and now.netloc == at.netloc else url
+
+
+def find(start: str | None, wanted: str, stopped) -> str:
+    """Look for `wanted` on a whole site: its pages are fetched beside each
+    other, the most promising links and page 2, 3, 4... first. The best page is
+    then shown in the browser. Raises OSError with a reason for the model."""
+    import httpx
+    if not start:
+        start = snapshot(browser() or 0).get("url") or ""
+        if not start.startswith("http"):
+            raise OSError("no web page is in front")
+    words = {_stem(w) for w in winapps.fold(wanted).split() if len(w) > 1}
+    host = urllib.parse.urlsplit(start).netloc.removeprefix("www.")
+    end, seen, pages, waiting = time.monotonic() + FIND_S, {start.split("#")[0]}, [], {}
+
+    def score(text: str) -> float:
+        have = winapps.fold(text)
+        return sum(w in have for w in words) / max(1, len(words))
+
+    def rank(name: str, to: str) -> float:
+        at = urllib.parse.urlsplit(to)
+        pager = re.fullmatch(r"\W*(\d{1,3}|sonraki\W*|next\W*|ileri\W*|[›»>]+)\W*", name.strip(), re.I) \
+            or re.search(r"(page|sayfa|p|pg)[=/-]?\d+", at.path + "?" + at.query, re.I)
+        return score(name + " " + at.path) * 2 + bool(pager)
+
+    with httpx.Client(follow_redirects=True, timeout=5, headers=HEADERS) as web, futures.ThreadPoolExecutor(8) as pool:
+        def get(url):
+            r = web.get(url)
+            return _bare(r.text, str(r.url)) if r.is_success and "html" in r.headers.get("content-type", "") else None
+        todo = [(9.0, start)]
+        while (todo or waiting) and time.monotonic() < end and not stopped():
+            todo.sort(key=lambda t: -t[0])
+            while todo and len(waiting) < 8 and len(pages) + len(waiting) < FIND_PAGES:
+                url = todo.pop(0)[1]
+                waiting[pool.submit(get, url)] = url
+            if not waiting:
+                break
+            done, _ = futures.wait(waiting, timeout=.2, return_when=futures.FIRST_COMPLETED)
+            for job in done:
+                url = waiting.pop(job)
+                page = None if job.exception() else job.result()
+                if not page:
+                    continue
+                page["fit"] = score(page["title"]) + score(page["text"])
+                pages.append(page)
+                for name, to in page["links"]:
+                    at, key = urllib.parse.urlsplit(to), to.split("#")[0]
+                    if at.scheme in ("http", "https") and at.netloc.removeprefix("www.") == host and key not in seen:
+                        seen.add(key)
+                        todo.append((rank(name, to), key))
+            if any(p["fit"] >= 2 for p in pages):
+                break  # a page whose title and text both hold every word
+        pool.shutdown(wait=False, cancel_futures=True)
+    best = sorted((p for p in pages if p["fit"]), key=lambda p: -p["fit"])[:4]
+    if not best:
+        raise OSError(f"nothing about it on {len(pages)} pages of {host}; use the site's own search or read its pages")
+    global _shown
+    if not _same(start, best[0]["url"]):
+        os.startfile(best[0]["url"])
+        _shown = (best[0]["url"], browser())
+    out = [f'Looked for "{wanted}" on {len(pages)} pages of {host}; the first one below is now shown in the browser.']
+    for page in best:
+        out.append(f'Page "{page["title"]}" <{page["url"]}>\n' + reading.passages([_tidy(page["text"])], words, TEXT // 3))
+    return "\n---\n".join(out)
+
+
+def _tidy(text: str) -> str:
+    text = re.sub(r"[ \t\xa0]+", " ", text.replace("\r", "\n").replace("\ufffc", " "))
+    return re.sub(r"\s*\n\s*", "\n", text).strip()
+
+
 def _page(url: str, shot: dict, words: set[str]) -> str:
-    text = re.sub(r"[ \t\xa0]+", " ", shot["text"].replace("\r", "\n").replace("\ufffc", " "))
-    text = re.sub(r"\s*\n\s*", "\n", text).strip()
+    text = _tidy(shot["text"])
     links = _links(url, shot.get("links") or [], words)
     body = text if len(text) <= TEXT else reading.passages([text], words, TEXT)
     if SEARCH.search(url):

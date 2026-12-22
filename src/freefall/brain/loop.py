@@ -475,6 +475,9 @@ class Brain:
         self.feedback: list[str] = []
         self.transcript: list[str] = []
         self.hints: list[str] = []
+        # Rules that hold for the whole run: part of the system prompt, which a
+        # provider can keep cached, not of every turn's message.
+        self.standing: list[str] = []
         # Hints that go to the model but stay out of run logs (the user's memory).
         self.private_hints: list[str] = []
         self.timings: list[ActionTiming] = []
@@ -1804,6 +1807,7 @@ class Brain:
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
         )
+        prompt = "\n".join([prompt, *self.standing])
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "

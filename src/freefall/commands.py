@@ -309,6 +309,8 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
     n, tail = int(m.group(1)), m.group(2).strip()
     if not 1 <= n <= MAX_ELEMENT_ID:
         return bad(f"no element #{n} in the table")
+    if '"' not in tail and len(re.findall(r"[^\W\d_]{2,}", tail)) >= 4:
+        return None  # a note about the element ("click #12 is not needed now"), not a command
     text = None
     label = None
     if verb == "point":

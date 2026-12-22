@@ -1,11 +1,13 @@
 """Plans with the user's own Claude subscription through their Claude Code CLI.
 
-`claude -p --input-format stream-json --output-format stream-json` runs one turn
-per process with no tools, no MCP servers, no settings files and no session on
-disk; the planner prompt replaces Claude Code's own system prompt. Starting the
-CLI takes seconds, so the next turn's process is started ahead of time and waits
-on stdin: a turn then costs only the model's own latency. Text deltas are
-yielded as they arrive (`--include-partial-messages`).
+`claude -p --input-format stream-json --output-format stream-json` holds one
+conversation per process with no tools, no MCP servers, no settings files and no
+session on disk; the planner prompt replaces Claude Code's own system prompt.
+A task is one conversation: each turn adds only its new screenshot and state to
+what the model has already read, so a turn costs the model's own latency and
+nothing else (a process per turn added 0.2 to 0.7 s and used up a small CPU).
+The next task's process is started ahead of time and waits on stdin. Text
+deltas are yielded as they arrive (`--include-partial-messages`).
 """
 
 from __future__ import annotations
@@ -29,6 +31,8 @@ _LIVE: set[asyncio.subprocess.Process] = set()
 PRIME = "Warm-up: no task and no screen yet. Reply with only: wait 1"
 PRIME_FRESH_S = 240  # after this long idle the connection is likely closed again
 PRIME_WAIT_S = 4.0
+CUT_WAIT_S = 1.5
+MAX_TURNS = 30  # of one conversation: each keeps its screenshot in the model's context
 
 
 def find_claude() -> str | None:
@@ -66,6 +70,63 @@ def user_turn(messages: Sequence[Message], images: Sequence[Frame]) -> tuple[str
     return system, {"type": "user", "message": {"role": "user", "content": content}}
 
 
+class Talk:
+    """One CLI process and the conversation in it."""
+
+    def __init__(self, proc: asyncio.subprocess.Process, key: str):
+        self.proc = proc
+        self.key = key  # of its system prompt
+        self.turns = 0
+        self._ending: asyncio.Task | None = None  # reading out a reply nobody wants any more
+
+    @property
+    def alive(self) -> bool:
+        return self.proc.returncode is None
+
+    async def _send(self, message: dict) -> None:
+        assert self.proc.stdin
+        self.proc.stdin.write((json.dumps(message) + "\n").encode())
+        await self.proc.stdin.drain()
+
+    async def ask(self, turn: dict) -> AsyncIterator[dict]:
+        """The CLI's events for one message, the result last. Left early, the
+        reply is cut off, and the conversation can go on at once."""
+        assert self.proc.stdout
+        if self._ending is not None:
+            await self._ending
+        await self._send(turn)
+        self.turns += 1
+        ended = False
+        try:
+            async for raw in self.proc.stdout:
+                try:
+                    event = json.loads(raw)
+                except ValueError:
+                    continue
+                ended = event.get("type") == "result"
+                yield event
+                if ended:
+                    return
+            ended = True
+            raise ProviderError("Claude CLI ended without a reply (is `claude` signed in?)")
+        finally:
+            if not ended and self.alive:
+                self._ending = asyncio.ensure_future(self._cut())
+
+    async def _cut(self) -> None:
+        """Interrupt the running reply (about 10 ms) and read up to its result."""
+        try:
+            await self._send({"type": "control_request", "request_id": f"cut-{self.turns}",
+                              "request": {"subtype": "interrupt"}})
+            async with asyncio.timeout(CUT_WAIT_S):
+                while raw := await self.proc.stdout.readline():
+                    if b'"type":"result"' in raw and json.loads(raw).get("type") == "result":
+                        return
+        except (TimeoutError, OSError, ValueError):
+            pass
+        _kill(self.proc)
+
+
 class ClaudeCLIProvider:
     supports_images = True
     supports_audio_in = False
@@ -80,9 +141,8 @@ class ClaudeCLIProvider:
         self.workdir = Path(workdir)
         self.effort = effort
         self.timing = StreamTiming()
-        self._spare: asyncio.subprocess.Process | None = None
-        self._spare_key = ""
-        self._second: asyncio.Task | None = None  # turn 2's process, started before turn 1
+        self._talk: Talk | None = None  # this task's conversation
+        self._spare: Talk | None = None  # the next task's, nothing said in it yet
         self._priming: asyncio.Task | None = None
         self._primed_at = 0.0
 
@@ -90,15 +150,13 @@ class ClaudeCLIProvider:
         key = hashlib.sha256(system.encode()).hexdigest()[:16]
         return self.workdir / f"system-{key}.txt", key
 
-    async def _spawn(self, system: str) -> asyncio.subprocess.Process:
+    async def _spawn(self, system: str) -> Talk:
         if not self.exe:
             raise ProviderError("Claude Code CLI not found. Install it and sign in with `claude`.")
         self.workdir.mkdir(parents=True, exist_ok=True)
         path, key = self._prompt_file(system)
         if not path.exists():
             path.write_text(system, encoding="utf-8")
-        else:
-            os.utime(path)  # the newest file is the prompt the next run starts with
         argv = [
             self.exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
             "--verbose", "--include-partial-messages", "--model", self.model,
@@ -117,19 +175,22 @@ class ClaudeCLIProvider:
             creationflags=0x08000000 if sys.platform == "win32" else 0,  # CREATE_NO_WINDOW
         )
         _LIVE.add(proc)
-        self._spare_key = key
-        return proc
+        return Talk(proc, key)
 
-    def _last_prompt(self) -> str | None:
-        files = sorted(self.workdir.glob("system-*.txt"), key=lambda p: p.stat().st_mtime) if self.workdir.exists() else []
-        return files[-1].read_text(encoding="utf-8") if files else None
+    async def warm(self, system: str) -> None:
+        """Start the next task's process now, with the planner prompt it will be asked with."""
+        if self._spare is None or not self._spare.alive or self._spare.key != self._prompt_file(system)[1]:
+            old, self._spare, self._primed_at = self._spare, None, 0.0
+            if old is not None:
+                _kill(old.proc)
+            self._spare = await self._spawn(system)
 
-    async def warm(self) -> None:
-        """Start the first turn's process now, with the planner prompt the last run used."""
-        if self._spare is None:
-            system = self._last_prompt()
-            if system is not None:
-                self._spare = await self._spawn(system)
+    async def rest(self, system: str) -> None:
+        """The task is over: its conversation ends and the next one's process starts."""
+        talk, self._talk = self._talk, None
+        if talk is not None:
+            _kill(talk.proc)
+        await self.warm(system)
 
     def prime(self) -> None:
         """The user is about to send a task: have the waiting process answer one
@@ -140,38 +201,23 @@ class ClaudeCLIProvider:
         if self._primed_at and time.monotonic() - self._primed_at < PRIME_FRESH_S:
             return
         self._priming = asyncio.ensure_future(self._prime(self._spare))
-        system = self._last_prompt()
-        if self._second is None and system is not None:
-            self._second = asyncio.ensure_future(self._spawn(system))
 
-    async def _prime(self, proc: asyncio.subprocess.Process) -> None:
-        assert proc.stdin and proc.stdout
+    async def _prime(self, talk: Talk) -> None:
         turn = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": PRIME}]}}
-        proc.stdin.write((json.dumps(turn) + "\n").encode())
-        await proc.stdin.drain()
-        async for raw in proc.stdout:
-            try:
-                event = json.loads(raw)
-            except ValueError:
-                continue
-            if event.get("type") == "result":
-                if event.get("is_error"):
-                    break
-                self._primed_at = time.monotonic()
-                _trace("claude-cli: primed")
-                return
-        raise ProviderError("Claude CLI did not answer the warm-up")
+        async for event in talk.ask(turn):
+            if event.get("type") == "result" and event.get("is_error"):
+                raise ProviderError("Claude CLI did not answer the warm-up")
+        self._primed_at = time.monotonic()
+        _trace("claude-cli: primed")
 
-    def _same_prompt(self, started: asyncio.Task, system: str) -> bool:
-        """Can the process started ahead serve this prompt? One that cannot is ended."""
-        if started.done() and not started.cancelled() and started.exception() is None:
-            proc = started.result()
-            if proc.returncode is None and self._spare_key == self._prompt_file(system)[1]:
-                return True
-            _kill(proc)
-        return False
-
-    async def _take(self, system: str) -> asyncio.subprocess.Process:
+    async def _take(self, system: str) -> Talk:
+        """The conversation this turn belongs to: the task's own, else the waiting process."""
+        _, key = self._prompt_file(system)
+        talk = self._talk
+        if talk is not None and talk.alive and talk.key == key and talk.turns < MAX_TURNS:
+            return talk
+        if talk is not None:
+            _kill(talk.proc)
         priming, self._priming, self._primed_at = self._priming, None, 0.0
         if priming is not None:
             try:  # its reply must be read before the turn's own
@@ -179,17 +225,19 @@ class ClaudeCLIProvider:
             except Exception as exc:
                 _trace(f"claude-cli: warm-up failed ({exc!r})")
                 if self._spare is not None:
-                    _kill(self._spare)
+                    _kill(self._spare.proc)
                 self._spare = None
-        _, key = self._prompt_file(system)
         spare, self._spare = self._spare, None
-        if spare is not None and spare.returncode is None and self._spare_key == key:
+        if spare is not None and spare.alive and spare.key == key:
             _trace("claude-cli: warm process used")
+            self._talk = spare
             return spare
-        _trace(f"claude-cli: cold start (spare={'none' if spare is None else 'exited' if spare.returncode is not None else 'other prompt'})")
+        why = "none" if spare is None else "exited" if not spare.alive else "other prompt"
+        _trace(f"claude-cli: cold start (spare={why})")
         if spare is not None:
-            _kill(spare)
-        return await self._spawn(system)
+            _kill(spare.proc)
+        self._talk = await self._spawn(system)
+        return self._talk
 
     async def stream(
         self,
@@ -199,58 +247,42 @@ class ClaudeCLIProvider:
         tools: Sequence[ToolSpec] = (),
         max_tokens: int = 800,
     ) -> AsyncIterator[str]:
-        self.timing = StreamTiming()
+        timing = self.timing = StreamTiming()
         system, turn = user_turn(messages, images)
-        proc = await self._take(system)
-        # The next turn's process starts while this one thinks, unless it is
-        # already waiting: starting one slows this reply down.
-        second, self._second = self._second, None
-        if second is not None and not self._same_prompt(second, system):
-            second = None
-        next_proc = second or asyncio.ensure_future(self._spawn(system))
+        talk = await self._take(system)
+        timing.mark_headers()
+        events = talk.ask(turn)
         try:
-            assert proc.stdin and proc.stdout
-            proc.stdin.write((json.dumps(turn) + "\n").encode())
-            await proc.stdin.drain()
-            self.timing.mark_headers()
-            async for raw in proc.stdout:
-                try:
-                    event = json.loads(raw)
-                except ValueError:
-                    continue
+            async for event in events:
                 kind = event.get("type")
                 if kind == "system" and event.get("status") == "requesting":
                     _trace("claude-cli: request sent")
-                if kind == "stream_event":
+                elif kind == "stream_event":
                     inner = event.get("event") or {}
-                    if inner.get("type") == "message_start":
+                    step, delta = inner.get("type"), inner.get("delta") or {}
+                    if step == "message_start":
                         used = (inner.get("message") or {}).get("usage") or {}
                         _trace(f"claude-cli: reply started, cached {used.get('cache_read_input_tokens')}, "
                                f"new {used.get('cache_creation_input_tokens')}")
-                    delta = inner.get("delta") or {}
-                    if inner.get("type") == "content_block_delta" and delta.get("type") == "text_delta":
-                        text = delta.get("text") or ""
-                        if text:
-                            self.timing.mark_token()
-                            yield text
-                    elif inner.get("type") == "message_delta" and (delta.get("stop_reason") == "max_tokens"):
-                        self.timing.truncated = True
+                    elif step == "content_block_start":
+                        _trace(f"claude-cli: {(inner.get('content_block') or {}).get('type')} block")
+                    elif step == "content_block_delta" and delta.get("type") == "text_delta" and delta.get("text"):
+                        timing.mark_token()
+                        yield delta["text"]
+                    elif step == "message_delta" and delta.get("stop_reason") == "max_tokens":
+                        timing.truncated = True
                 elif kind == "result":
                     usage = event.get("usage") or {}
-                    self.timing.input_tokens = usage.get("input_tokens")
-                    self.timing.output_tokens = usage.get("output_tokens")
+                    timing.input_tokens = usage.get("input_tokens")
+                    timing.output_tokens = usage.get("output_tokens")
                     if event.get("is_error") or event.get("subtype") not in (None, "success"):
+                        # The next try starts a new conversation: every turn's message says all it needs.
+                        self._talk = None
+                        _kill(talk.proc)
                         raise ProviderError(f"Claude CLI: {str(event.get('result') or event.get('subtype'))[:300]}")
-                    break
-            else:
-                raise ProviderError("Claude CLI ended without a reply (is `claude` signed in?)")
-            self.timing.mark_done()
+            timing.mark_done()
         finally:
-            _kill(proc)
-            try:
-                self._spare = await next_proc
-            except Exception:
-                self._spare = None
+            await events.aclose()
 
 
 def _trace(line: str) -> None:
