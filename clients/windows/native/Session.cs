@@ -74,9 +74,12 @@ partial class Desktop {
     /// Keep the next task's engine ready: Python loaded, Codex started and signed in.
     void Prewarm(){
         if(quitting||spare!=null)return;
-        try{spare=Spawn();spareModel=Model;Send(spare,new{op="warm",model=Model});}
+        try{spare=Spawn();spareModel=Model;Send(spare,new{op="warm",model=Model});if(composer.IsVisible)Look();}
         catch(Exception){spare=null;}
     }
+    /// The composer opened or typing began: the waiting engine gets its model
+    /// and the user's window ready, so Enter costs only the reply itself.
+    void Look(){if(spare!=null)Send(spare,new{op="look",front=before.ToInt64()});}
     void DropSpare(){
         var old=spare;spare=null;
         try{if(old!=null&&!old.HasExited)old.Kill();}catch(Exception){}

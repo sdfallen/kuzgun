@@ -18,6 +18,21 @@ TASK = ('Bu tek kullanımlık yerel test penceresi. Metin alanı zaten odakta. '
 
 
 def fixture():
+    if os.environ.get("BENCH_APP") == "notepad":  # a real app; the pid we started is the one we end
+        import win32gui as g, win32process
+        import winapps
+        ps = subprocess.Popen(["notepad.exe"])
+        for _ in range(50):
+            time.sleep(.1)
+            found = []
+            g.EnumWindows(lambda w, _: found.append(w) if g.GetClassName(w) == "Notepad"
+                          and win32process.GetWindowThreadProcessId(w)[1] == ps.pid else None, None)
+            if found:
+                break
+        if not found or not winapps.bring_front(found[0], 2):
+            ps.kill()
+            sys.exit("Notepad could not come to the front; nothing was typed.")
+        return ps, found[0], g.FindWindowEx(found[0], 0, "Edit", None)
     ps = subprocess.Popen([sys.executable, str(HERE / "test_fixture.py"), "--edit"], stdout=subprocess.PIPE)
     owner = int(ps.stdout.readline())
     import win32gui as g
@@ -64,6 +79,8 @@ def run(model, word):
     bridge.stdin.write((json.dumps(dict(op="warm", model=model)) + "\n").encode())
     bridge.stdin.flush()
     assert json.loads(bridge.stdout.readline())["event"] == "warm"
+    bridge.stdin.write((json.dumps(dict(op="look", front=h)) + "\n").encode())  # the composer opened
+    bridge.stdin.flush()
     # The user takes a few seconds to type the task; the engine finishes warming meanwhile.
     time.sleep(float(os.environ.get("BENCH_TYPING_S", "4")))
     import winapps
@@ -202,6 +219,6 @@ if __name__ == "__main__":
     for model in sys.argv[1:] or [""]:
         model = "" if model == "default" else model
         marks, ok = run(model, "FF" + str(int(time.time()) % 10000))
-        fmt = lambda k: f"{marks[k]:5.1f}s" if k in marks else "   - "
+        fmt = lambda k: f"{marks[k]:5.2f}s" if k in marks else "   - "
         print(f"{model or 'default':16} ready {fmt('ready')}  first input {fmt('step')}  end {fmt('end')}"
               f"  typed={'yes' if ok else 'NO'} (test window in front at Enter: {marks.get('front')})  {marks.get('status', '')}", flush=True)

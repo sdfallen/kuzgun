@@ -189,7 +189,8 @@ def main():
             send(dict(op="warm", model=MODEL))
             first = json.loads(b.stdout.readline())
             assert first["event"] == "warm", first
-            time.sleep(2)
+            send(dict(op="look", front=mine[0] if mine else 0))  # the composer opened
+            time.sleep(3)
             if not mine or not winapps.bring_front(mine[0], 2):
                 print(f"{name}: test Chrome is not in front, skipped", flush=True)
                 b.kill()

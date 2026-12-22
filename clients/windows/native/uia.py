@@ -163,11 +163,16 @@ def elements(reply: dict, mapping: Mapping, dialog: bool, task: str = "") -> lis
     return [dict(el, n=n) for n, el in enumerate(out[:MAX_LISTED], 1)]
 
 
-def read_table(mapping: Mapping, seq: int, task: str = ""):
-    hwnd = _front()
+def read_front(hwnd: int | None = None):
+    """(window, the helper's reply) for the window in front, or the given one."""
+    hwnd = hwnd or _front()
+    return hwnd, reader.ask(f"list {hwnd}", READ_S) if hwnd else None
+
+
+def read_table(mapping: Mapping, seq: int, task: str = "", early=None):
+    hwnd, reply = early if early and early[1] and early[0] == _front() else read_front()
     if hwnd is None:
         return None
-    reply = reader.ask(f"list {hwnd}", READ_S)
     if not reply or "els" not in reply:
         return None
     buf = winapps.ctypes.create_unicode_buffer(64)
@@ -194,9 +199,11 @@ def still_there(el: dict, gx: float, gy: float) -> bool:
 class LiveElements(ElementStore):
     """Reads the table for the frame a turn plans on, when the turn starts."""
 
-    def __init__(self, ring, task=""):
+    def __init__(self, ring, task="", early=None):
+        """early: a read_front() already running for the first turn."""
         super().__init__()
         self.task = task
+        self.early = early
         self.ring = ring
 
     async def wait_for(self, seq, width, height, timeout=0.3):
@@ -204,7 +211,9 @@ class LiveElements(ElementStore):
         if not frames or (frames[-1].width, frames[-1].height) != (width, height):
             return None
         t = time.perf_counter()
-        table = await asyncio.to_thread(read_table, Mapping.for_frame(frames[-1]), seq, self.task)
+        early, self.early = self.early, None
+        early = await early if early else None
+        table = await asyncio.to_thread(read_table, Mapping.for_frame(frames[-1]), seq, self.task, early)
         if os.environ.get("FREEFALL_TRACE"):
             print(f"{time.perf_counter():.3f}   elements: {len(table) if table else 0} "
                   f"in {(time.perf_counter() - t) * 1000:.0f} ms", file=sys.stderr, flush=True)

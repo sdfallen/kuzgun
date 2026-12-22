@@ -107,7 +107,8 @@ partial class Desktop {
         before=GetForegroundWindow();
         working=Loops();listening=Waves();
 
-        Draft.TextChanged+=(s,e)=>Refresh();
+        composer.Activated+=(s,e)=>Look();
+        Draft.TextChanged+=(s,e)=>{if(Draft.Text.Length==1)Look();Refresh();};
         Draft.PreviewKeyDown+=Typing;
         Draft.GotKeyboardFocus+=(s,e)=>Animate(Find<Border>("Halo"),UIElement.OpacityProperty,1,160);
         Draft.LostKeyboardFocus+=(s,e)=>Animate(Find<Border>("Halo"),UIElement.OpacityProperty,0,220);
@@ -393,7 +394,7 @@ partial class Desktop {
         if(child!=null||!voice)return;
         micHeld=true;
         if(!composer.IsVisible)Appear();
-        Start("mic",new{op="mic"});
+        Start("mic",new{op="mic",front=before.ToInt64()});
     }
     void ReleaseMic(){
         timer?.Stop();

@@ -16,12 +16,19 @@ import json
 import os
 import shutil
 import sys
+import time
 from pathlib import Path
 from typing import Any, AsyncIterator, Sequence
 
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 _LIVE: set[asyncio.subprocess.Process] = set()
+
+# A process that has answered once skips the CLI's own first-turn set-up and has
+# its connection open: the next reply starts about 0.3 s sooner (measured).
+PRIME = "Warm-up: no task and no screen yet. Reply with only: wait 1"
+PRIME_FRESH_S = 240  # after this long idle the connection is likely closed again
+PRIME_WAIT_S = 4.0
 
 
 def find_claude() -> str | None:
@@ -75,6 +82,9 @@ class ClaudeCLIProvider:
         self.timing = StreamTiming()
         self._spare: asyncio.subprocess.Process | None = None
         self._spare_key = ""
+        self._second: asyncio.Task | None = None  # turn 2's process, started before turn 1
+        self._priming: asyncio.Task | None = None
+        self._primed_at = 0.0
 
     def _prompt_file(self, system: str) -> tuple[Path, str]:
         key = hashlib.sha256(system.encode()).hexdigest()[:16]
@@ -98,6 +108,9 @@ class ClaudeCLIProvider:
         if self.effort:
             argv += ["--effort", self.effort]
         env = clean_env(os.environ)
+        # Before each request the CLI looks for files and @mentions to attach: up to
+        # 0.4 s for a planner that has none (the screenshot is in the message).
+        env["CLAUDE_CODE_DISABLE_ATTACHMENTS"] = "1"
         proc = await asyncio.create_subprocess_exec(
             *argv, cwd=str(self.workdir), env=env, limit=1 << 24,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
@@ -118,7 +131,56 @@ class ClaudeCLIProvider:
             if system is not None:
                 self._spare = await self._spawn(system)
 
+    def prime(self) -> None:
+        """The user is about to send a task: have the waiting process answer one
+        tiny message now. Costs one short model call; does nothing when the
+        process was primed recently or there is none."""
+        if self._spare is None or (self._priming and not self._priming.done()):
+            return
+        if self._primed_at and time.monotonic() - self._primed_at < PRIME_FRESH_S:
+            return
+        self._priming = asyncio.ensure_future(self._prime(self._spare))
+        system = self._last_prompt()
+        if self._second is None and system is not None:
+            self._second = asyncio.ensure_future(self._spawn(system))
+
+    async def _prime(self, proc: asyncio.subprocess.Process) -> None:
+        assert proc.stdin and proc.stdout
+        turn = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": PRIME}]}}
+        proc.stdin.write((json.dumps(turn) + "\n").encode())
+        await proc.stdin.drain()
+        async for raw in proc.stdout:
+            try:
+                event = json.loads(raw)
+            except ValueError:
+                continue
+            if event.get("type") == "result":
+                if event.get("is_error"):
+                    break
+                self._primed_at = time.monotonic()
+                _trace("claude-cli: primed")
+                return
+        raise ProviderError("Claude CLI did not answer the warm-up")
+
+    def _same_prompt(self, started: asyncio.Task, system: str) -> bool:
+        """Can the process started ahead serve this prompt? One that cannot is ended."""
+        if started.done() and not started.cancelled() and started.exception() is None:
+            proc = started.result()
+            if proc.returncode is None and self._spare_key == self._prompt_file(system)[1]:
+                return True
+            _kill(proc)
+        return False
+
     async def _take(self, system: str) -> asyncio.subprocess.Process:
+        priming, self._priming, self._primed_at = self._priming, None, 0.0
+        if priming is not None:
+            try:  # its reply must be read before the turn's own
+                await asyncio.wait_for(priming, PRIME_WAIT_S)
+            except Exception as exc:
+                _trace(f"claude-cli: warm-up failed ({exc!r})")
+                if self._spare is not None:
+                    _kill(self._spare)
+                self._spare = None
         _, key = self._prompt_file(system)
         spare, self._spare = self._spare, None
         if spare is not None and spare.returncode is None and self._spare_key == key:
@@ -140,8 +202,12 @@ class ClaudeCLIProvider:
         self.timing = StreamTiming()
         system, turn = user_turn(messages, images)
         proc = await self._take(system)
-        # The next turn's process starts while this one thinks.
-        next_proc = asyncio.ensure_future(self._spawn(system))
+        # The next turn's process starts while this one thinks, unless it is
+        # already waiting: starting one slows this reply down.
+        second, self._second = self._second, None
+        if second is not None and not self._same_prompt(second, system):
+            second = None
+        next_proc = second or asyncio.ensure_future(self._spawn(system))
         try:
             assert proc.stdin and proc.stdout
             proc.stdin.write((json.dumps(turn) + "\n").encode())
@@ -153,8 +219,14 @@ class ClaudeCLIProvider:
                 except ValueError:
                     continue
                 kind = event.get("type")
+                if kind == "system" and event.get("status") == "requesting":
+                    _trace("claude-cli: request sent")
                 if kind == "stream_event":
                     inner = event.get("event") or {}
+                    if inner.get("type") == "message_start":
+                        used = (inner.get("message") or {}).get("usage") or {}
+                        _trace(f"claude-cli: reply started, cached {used.get('cache_read_input_tokens')}, "
+                               f"new {used.get('cache_creation_input_tokens')}")
                     delta = inner.get("delta") or {}
                     if inner.get("type") == "content_block_delta" and delta.get("type") == "text_delta":
                         text = delta.get("text") or ""
@@ -183,7 +255,6 @@ class ClaudeCLIProvider:
 
 def _trace(line: str) -> None:
     if os.environ.get("FREEFALL_TRACE"):
-        import time
         print(f"{time.perf_counter():.3f} {line}", file=sys.stderr, flush=True)
 
 

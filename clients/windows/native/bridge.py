@@ -194,6 +194,17 @@ async def instant(task):
     return bool(say)
 
 
+def look(req, provider):
+    """The composer was opened: get ready for the task about to be typed or
+    spoken. Nothing of the screen is sent; the model only gets a fixed line."""
+    import uia
+    if prime := getattr(provider, "prime", None):
+        prime()
+    if hwnd := int(req.get("front") or 0):
+        # Its first read is the slow one: the app builds its control tree for it.
+        threading.Thread(target=uia.read_front, args=(hwnd,), daemon=True).start()
+
+
 async def close_providers():
     """Graceful exits: a killed Claude CLI would leave its session behind."""
     from freefall.providers import chatgpt, claude_cli
@@ -207,11 +218,13 @@ async def run(req, prepared=None):
     if await instant(task):
         return
     decider, provider = prepared or await prepare(model)
+    import uia
+    # The controls are read while the screen is captured, not after it.
+    early = asyncio.ensure_future(asyncio.to_thread(uia.read_front))
     from freefall.act.backend import make_input_backend
     from freefall.act.executor import ExecResult, Executor, INPUT_VERBS
     from freefall.act.mapping import Mapping
     from freefall.commands import ELEMENT_VERBS, MUTATING, Command, element_describe, quote
-    import uia
     from freefall.brain.loop import chord_keys, global_shortcut
     import winapps
     from freefall.act.interrupt import UserInputMonitor
@@ -379,17 +392,12 @@ async def run(req, prepared=None):
     executor = DesktopExecutor(make_input_backend(True), clock, stop, live=True)
     gate = SafetyGate(decider, confirm=approve, live=True, confirmations=False, platform="windows")
     brain = DesktopBrain(provider=provider, decider=decider, ring=ring, executor=executor, gate=gate,
-                  clock=clock, killswitch=stop, printer=trace, elements=uia.LiveElements(ring, asked(task)),
+                  clock=clock, killswitch=stop, printer=trace, elements=uia.LiveElements(ring, asked(task), early),
                   config=BrainConfig(max_turns=40, max_seconds=600, dry_run=False, verify_done=False,
                                      stop_at_done=True, windows_open=True,
                                      language="tr", platform="windows"))
     trace("run: executor+gate+brain")
-    brain.hints.append(STAY_DONE)
-    brain.hints.append(BRIEF)
-    brain.hints.append(ONE_REPLY)
-    brain.hints.append(SAVE)
-    brain.hints.append(FIND)
-    brain.hints.append(CONTROLS)
+    brain.hints += [STAY_DONE, BRIEF, ONE_REPLY, SAVE, FIND, CONTROLS]
     if req.get("spoken"):
         brain.hints.append(SPOKEN)
     # A near-live feed: the brain sees an action's effect within a fifth of a second.
@@ -446,6 +454,10 @@ def main():
                 while True:
                     line = await asyncio.to_thread(sys.stdin.buffer.raw.readline, 65536)
                     task = json.loads(line) if line.strip() else {}
+                    if task.get("op") in ("look", "mic"):
+                        look(task, prepared[1])
+                    if task.get("op") == "look":
+                        continue
                     if task.get("op") != "mic":
                         break
                     # Spoken: the words go to the app, which sends them back as the task.

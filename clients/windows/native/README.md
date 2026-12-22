@@ -13,7 +13,7 @@ Freefall ekranın üstünde tek bir yazı hapı olarak durur. Ctrl+Alt+F hapı a
 5. Mikrofon düğmesini ya da Ctrl+Alt+Boşluk'u basılı tut ve konuş (yerel Türkçe Vosk). Bırakınca istek hemen gönderilir.
 6. Sağ tık menüsü: model (hesap varsayılanı, özel Codex model kimliği, çevrimdışı örnek), bas-konuş, bağlantı denetimi, sohbeti temizle, çıkış.
 
-Planlayıcı modeli sağ tık menüsünden seçilir. Varsayılan en hızlısı olan Claude Haiku 5.5'tir; Claude Sonnet 5.5 de kullanıcının kendi Claude Code CLI'ı (`claude`, Claude aboneliği) üzerinden çalışır. GPT-6.1 Terra ve özel modeller Codex CLI (ChatGPT planı) üzerinden gider. Bir sonraki turun CLI süreci önceden başlatılıp hazırda bekletilir; CLI, Claude Code oturumlarından arındırılmış bir ortamla ve oturum kaydı tutmadan çalışır.
+Planlayıcı modeli sağ tık menüsünden seçilir. Varsayılan en hızlısı olan Claude Haiku 5.5'tir; Claude Sonnet 5.5 de kullanıcının kendi Claude Code CLI'ı (`claude`, Claude aboneliği) üzerinden çalışır. GPT-6.1 Terra ve özel modeller Codex CLI (ChatGPT planı) üzerinden gider. Bir sonraki turun CLI süreci önceden başlatılıp hazırda bekletilir; CLI, Claude Code oturumlarından arındırılmış bir ortamla ve oturum kaydı tutmadan çalışır. Yazı kutusu açıldığında (veya konuşma tuşuna basıldığında) bekleyen süreç bir satırlık sabit bir mesajla ısıtılır; ekran bu sırada gönderilmez. Isınma kutu her açıldığında en çok 4 dakikada bir küçük bir Haiku çağrısı harcar ve ilk eylemi yaklaşık 0,3 sn öne çeker.
 
 Uygulamaları Başlat menüsünde aramadan, adıyla açar veya zaten açık penceresini öne getirir (`open "Not Defteri"`, `winapps.py`); pencere girdi alır hale gelmeden yazmaz, odak başka pencereye kaçarsa tuşları göndermez, kapattığı uygulamayı yeniden açmaz. Gerçek görev ölçümü (`bench_tasks.py`, 7 görev, Haiku): hepsi tamamlandı, çoğu tek turda, 1,1–6 sn.
 
@@ -25,7 +25,7 @@ Bas-konuş: kısayolu basılı tut, konuş, bırak; istek kendiliğinden gönder
 
 Ölçümler: `bench_browser.py` (ayrı bir Chrome profilinde 12 tarayıcı ve çok uygulamalı görev, sonuç Chrome'dan ve diskten denetlenir), `bench_voice.py <engine>` (Windows'un Türkçe sesiyle, mikrofonsuz).
 
-Enter'dan ilk fare/klavye eylemine ölçülen süre (boş test penceresine yazma, `bench_speed.py`): Claude Haiku 1,1–1,3 sn, Claude Sonnet 2,0–2,3 sn, GPT-6.1 Terra 2,7–4,2 sn. Antigravity (`agy`) denendi: akış girdisi görüntü kabul etmiyor ve ısınmış süreçte bile ilk kelime ~6,4 sn sürüyor, bu yüzden eklenmedi. Gemini CLI bireysel hesapları artık kabul etmiyor. Bağlantı kurulamazsa hapın altında **Tekrar dene** düğmeli bir bildirim çıkar.
+Enter'dan ilk fare/klavye eylemine ölçülen süre (boş test penceresine yazma, `bench_speed.py`): Claude Haiku 0,7–0,8 sn, Claude Sonnet 2,0–2,3 sn, GPT-6.1 Terra 2,7–4,2 sn. Antigravity (`agy`) denendi: akış girdisi görüntü kabul etmiyor ve ısınmış süreçte bile ilk kelime ~6,4 sn sürüyor, bu yüzden eklenmedi. Gemini CLI bireysel hesapları artık kabul etmiyor. Bağlantı kurulamazsa hapın altında **Tekrar dene** düğmeli bir bildirim çıkar.
 
 Tüm animasyonlar 60 FPS hedefli WPF zaman çizelgeleriyle çalışır ve yalnızca dönüşüm ile saydamlığı değiştirir. Smoke testi çalışma sırasında saniyedeki kare sayısını ölçer.
 

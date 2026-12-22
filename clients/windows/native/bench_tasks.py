@@ -22,6 +22,7 @@ for i, task in enumerate(TASKS):
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(trace, "w", encoding="utf-8"))
     b.stdin.write((json.dumps(dict(op="warm", model=model)) + "\n").encode()); b.stdin.flush()
     assert json.loads(b.stdout.readline())["event"] == "warm"
+    b.stdin.write(b'{"op": "look"}\n'); b.stdin.flush()  # the composer opened
     time.sleep(4)
     # The app sends the last chat lines as context, like Desktop.Context().
     ctx = ("Önceki konuşma (bağlam):\n" + "\n".join(history[-4:]) + "\n\nYeni istek: ") if history else ""
