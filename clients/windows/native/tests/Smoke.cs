@@ -122,7 +122,7 @@ partial class Desktop {
         Console.WriteLine("frames per second while the cursor glides "+glide);
         Require(glide>=50&&overlay.Cursor.IsVisible,"cursor glides at 60 FPS ("+glide+")");
         ShotOf(overlay.Cursor,"cursor");
-        overlay.Cursor.Leave(Dock());await Task.Delay(700);
+        Event(new Map{{"event","aside"}});await Task.Delay(700);
         Require(!overlay.Cursor.IsVisible,"cursor docks and hides");
         await Task.Delay(400);Shot("chat");
 

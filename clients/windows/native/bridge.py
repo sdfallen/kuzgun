@@ -53,6 +53,12 @@ WAITING = ("When the next step depends on someone or something else (an opponent
            "not, reply with the single line wait 10000: Freefall ends the wait as soon as the screen changes. "
            "This is the one reply that may only wait; do not say that you are waiting. In a turn-based game, after "
            "your own move play nothing until a new move of the other side is on the board.")
+CHESS = ("Asked to play chess yourself: play against the computer unless the user names another opponent. Open "
+         "\"https://www.chess.com/play/computer\", then start a game (close popups, press Start and Play). As soon as "
+         "the game has started, write the line open \"chess engine\": Freefall then plays the whole game by itself in "
+         "about half a second per move. Do not move pieces yourself there. It works only on that page, from the "
+         "start position; never use it against a person.")
+CHESS_ENGINE = "chess engine"
 SPOKEN = ("The request was spoken and written down by a small offline recognizer: words may be misheard, split or "
           "joined (\"yenibiris ekmeği acı\" is \"yeni bir sekme aç\"). Read it aloud in your head and do what the "
           "user most likely said, given the screen.")
@@ -240,6 +246,7 @@ async def run(req, prepared=None):
     # The controls are read while the screen is captured, not after it.
     early = asyncio.ensure_future(asyncio.to_thread(uia.read_front))
     from freefall.act.backend import make_input_backend
+    from freefall.act.events import OSEvent
     from freefall.act.executor import ExecResult, Executor, INPUT_VERBS
     from freefall.act.mapping import Mapping
     from freefall.commands import ELEMENT_VERBS, MUTATING, Command, element_describe, quote
@@ -268,6 +275,8 @@ async def run(req, prepared=None):
         # The frame of the reply that opened a link: its later lines were
         # written for the page before.
         link_seq = None
+        # How a chess game ended: the model wrote its own done before the first move.
+        game_over = None
 
         def __init__(self, *a, **k):
             super().__init__(*a, **k)
@@ -335,6 +344,8 @@ async def run(req, prepared=None):
                 return res
             asked = cmd.args["text"]
             key = winapps.fold(asked)
+            if key == CHESS_ENGINE:
+                return await self.chess(res)
             if key in self.closed and not await asyncio.to_thread(winapps.is_open, asked):
                 # Reopening what this task closed: a quick model read the closing
                 # window as still open. Say so once; a second open is meant.
@@ -362,6 +373,36 @@ async def run(req, prepared=None):
             res.opened_app, res.opened_kind = name, kind
             res.posted_t, res.injected = self.clock.now(), True
             emit("step", text=cmd.as_written[:500])
+            return res
+
+        async def chess(self, res):
+            """Hand the board to the local engine until the game is over."""
+            import chess_play
+            screen, loop = make_backend(), asyncio.get_running_loop()
+
+            def grab():
+                return screen.grab(display, 1 << 16).convert("L")
+
+            def click(x, y):
+                for kind in ("mouse_move", "mouse_down", "mouse_up"):
+                    self.backend.post(OSEvent(kind, display.x + x, display.y + y))
+                    time.sleep(.012)
+
+            def step(move):
+                loop.call_soon_threadsafe(lambda: emit("step", text="chess " + move))
+            self.target = None
+            emit("aside")
+            try:
+                how = await asyncio.to_thread(chess_play.play, grab, click, lambda: self.killswitch.stopped, step)
+            except chess_play.ChessError as exc:
+                res.error = f"chess engine: {exc}. " + SOFT
+                trace("  " + res.error)
+                return res
+            self.game_over = how
+            brain.feedback.append(f"The chess game is over: {how} Write done.")
+            emit("answer", text=how)
+            trace("  chess: " + how)
+            res.posted_t, res.injected = self.clock.now(), True
             return res
 
         async def element(self, cmd, frame):
@@ -419,7 +460,7 @@ async def run(req, prepared=None):
                                      stop_at_done=True, windows_open=True,
                                      language="tr", platform="windows"))
     trace("run: executor+gate+brain")
-    brain.hints += [STAY_DONE, BRIEF, ONE_REPLY, SAVE, FIND, CONTROLS, WAITING]
+    brain.hints += [STAY_DONE, BRIEF, ONE_REPLY, SAVE, FIND, CONTROLS, WAITING, CHESS]
     if req.get("spoken"):
         brain.hints.append(SPOKEN)
     # A near-live feed: the brain sees an action's effect within a fifth of a second.
@@ -452,6 +493,8 @@ async def run(req, prepared=None):
             emit("end", status="stopped", text=stop.reason)
         else:
             status, text = outcome(executing.result(), brain.said)
+            if status == "done" and executor.game_over:
+                text = executor.game_over
             emit("end", status=status, text=text)
     finally:
         trace(f"run: user input events={monitor.user_events} takeovers={monitor.user_takeovers}")

@@ -7,3 +7,7 @@ https://github.com/alphacep/vosk-api
 Vosk DLLs are unmodified. GCC runtime libraries are covered by GPLv3 with the GCC Runtime Library Exception.
 https://gcc.gnu.org/onlinedocs/libstdc++/manual/license.html
 This build does not include Codex or account data.
+
+Stockfish 19, the Stockfish developers, GNU General Public License v3.
+https://github.com/official-stockfish/Stockfish
+Unmodified, run as a separate program; its licence and source code are in engine\stockfish.

@@ -85,6 +85,55 @@ def test_claude_cli_primed_before_the_task(tmp_path):
     assert asyncio.run(replies(True, True))[0] == ["message 1", "message 1"]
 
 
+def test_chess_board_is_read_from_the_screen():
+    from PIL import Image, ImageDraw
+    import chess_play as cp
+
+    def draw(position, flipped=False, last=()):
+        """Any site: a board of unknown colours with shapes on it."""
+        im = Image.new("L", (900, 700), 60)
+        d = ImageDraw.Draw(im)
+        for s in range(64):
+            c, r = (7 - s % 8, 7 - s // 8) if flipped else (s % 8, s // 8)
+            x, y, p = 101 + c * 57, 83 + r * 57, position[s]
+            d.rectangle((x, y, x + 56, y + 56), fill=150 if s in last else 205 if (s // 8 + s) % 2 == 0 else 120)
+            if p != ".":
+                fill, line = (245, 20) if p.isupper() else (30, 90)
+                d.ellipse((x + 14, y + 14 + "pnbrqk".index(p.lower()) * 2, x + 42, y + 50), fill=fill, outline=line, width=3)
+        return im
+
+    def after(*moves):
+        position = cp.START
+        for m in moves:
+            position = cp.apply(position, m)
+        return position
+    for flipped in (False, True):
+        board = cp.find_board(draw(cp.START, flipped))
+        assert board and board.cell == 57 and board.white_below is not flipped
+        assert abs(board.x - 101) <= 2 and abs(board.y - 83) <= 2
+        assert abs(board.centre(cp.sq("e2"))[1] - (83 + 57 * (1.5 if flipped else 6.5))) < 4
+
+        def read(position, move, *others):
+            im = draw(cp.apply(position, move), flipped, (cp.sq(move[:2]), cp.sq(move[2:4])))
+            return cp.seen_move(board, draw(position, flipped), position, im, [move, *others])
+        assert read(cp.START, "e2e4", "e2e3", "d2d4") == "e2e4"
+        castle = "r...k..r" + cp.START[8:]
+        assert read(castle, "e8g8", "h8f8", "h8g8", "e8f8", "e8c8") == "e8g8"
+        assert read(castle, "h8f8", "e8g8", "e8f8") == "h8f8"
+        two = after("e2e4", "d7d5", "a2a3", "f7f5")  # the pawn on e4 can take either way
+        assert read(two, "e4d5", "e4f5", "e4e5") == "e4d5" and read(two, "e4f5", "e4d5") == "e4f5"
+        assert cp.seen_move(board, draw(two, flipped), two, draw(two, flipped), ["e4d5"]) is None
+    assert cp.find_board(draw("." * 64)) is None
+    taken = cp.apply(after("e2e4", "a7a6", "e4e5", "d7d5"), "e5d6")
+    assert taken[cp.sq("d5")] == "." and taken[cp.sq("d6")] == "P"
+    try:  # never against people
+        cp.play(None, None, lambda: False, None, title=lambda: "Play Chess Online - Rapid vs ali1970")
+    except cp.ChessError as exc:
+        assert "only plays against the computer" in str(exc)
+    else:
+        raise AssertionError
+
+
 def test_small_change_is_seen_and_ends_a_wait():
     from PIL import Image, ImageDraw
     from bridge import until_change

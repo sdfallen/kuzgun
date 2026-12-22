@@ -129,6 +129,7 @@ partial class Desktop {
         case "scroll": return "Kaydırıyor…";
         case "move": case "hover": return "İmleci taşıyor…";
         case "drag": return "Sürüklüyor…";
+        case "chess": return "Satranç oynuyor  "+rest;
         case "open": return "Açıyor  "+rest.Trim('"');
         case "hold": case "release": return "Basılı tutuyor…";
         default: return line;
@@ -160,6 +161,8 @@ partial class Desktop {
             if(d.TryGetValue("at",out object at)&&at is Map spot)
                 overlay.Aim(spot.N("x"),spot.N("y"),spot.S("click")=="True");
             break;
+        case "aside": // a board is being read from the screen: nothing of ours may lie on it
+            overlay.Clear();overlay.Cursor.Leave(Dock());break;
         case "answer":
             answered=true;Say("assistant",text);overlay.Say(text,Below());break;
         case "draw":

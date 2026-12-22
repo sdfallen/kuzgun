@@ -41,7 +41,7 @@ for rel in ["win32/win32gui.pyd", "win32/win32process.pyd", "win32/win32api.pyd"
             "pywin32_system32/pywintypes313.dll"]:
     shutil.copy2(site/rel, dest/Path(rel).name)
 tree(repo/"src/freefall", dest/"freefall")
-for name in ("bridge.py", "speech.py", "winapps.py", "uia.py", "quick.py"):
+for name in ("bridge.py", "speech.py", "winapps.py", "uia.py", "quick.py", "chess_play.py"):
     shutil.copy2(here/name, dest/name)
 (dest/"python313._pth").write_text("Lib\nDLLs\n.\n", encoding="ascii")
 shutil.copy2(repo/"LICENSE", out/"Freefall-LICENSE.txt")
@@ -56,5 +56,20 @@ for name, digest in (
         for path in z.namelist():
             if name == "tr.zip" or path.endswith((".dll", "METADATA")):
                 z.extract(path, dest)
+# Stockfish 19 (GPL v3), run as a separate program; its licence and source go with it.
+file = cache/"stockfish-windows-x86-64-universal.zip"
+if hashlib.sha256(file.read_bytes()).hexdigest() != "3c8bf1f9ea66a09350a40df4f632288285ac206d99f33ab5842c408fc30b48a7":
+    raise ValueError("Unexpected artifact: " + file.name)
+with zipfile.ZipFile(file) as z:
+    (dest/"stockfish").mkdir(exist_ok=True)
+    for path in z.namelist():
+        if path.endswith(".exe"):
+            (dest/"stockfish/stockfish.exe").write_bytes(z.read(path))
+        elif path.endswith(("Copying.txt", "AUTHORS")):
+            (dest/"stockfish"/Path(path).name).write_bytes(z.read(path))
+        elif path.startswith("stockfish/src/") and not path.endswith("/"):
+            to = dest/"stockfish"/Path(path).relative_to("stockfish")
+            to.parent.mkdir(parents=True, exist_ok=True)
+            to.write_bytes(z.read(path))
 shutil.copy2(here/"NOTICE.txt", out/"NOTICE.txt")
 shutil.copy2(next(site.glob("cryptography-*.dist-info/licenses/LICENSE.APACHE")), out/"Apache-2.0.txt")

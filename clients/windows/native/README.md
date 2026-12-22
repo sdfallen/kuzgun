@@ -27,6 +27,8 @@ Bas-konuş: kısayolu basılı tut, konuş, bırak; istek kendiliğinden gönder
 
 Enter'dan ilk fare/klavye eylemine ölçülen süre (boş test penceresine yazma, `bench_speed.py`): Claude Haiku 0,7–0,8 sn, Claude Sonnet 2,0–2,3 sn, GPT-6.1 Terra 2,7–4,2 sn. Antigravity (`agy`) denendi: akış girdisi görüntü kabul etmiyor ve ısınmış süreçte bile ilk kelime ~6,4 sn sürüyor, bu yüzden eklenmedi. Gemini CLI bireysel hesapları artık kabul etmiyor. Bağlantı kurulamazsa hapın altında **Tekrar dene** düğmeli bir bildirim çıkar.
 
+Satranç oynaması istendiğinde model chess.com’un bilgisayara karşı sayfasını açıp oyunu başlatır ve `open "chess engine"` ile tahtayı `chess_play.py` dosyasına bırakır. Bu dosya tahtayı ekrandan okur, hamleyi yerel Stockfish’e seçtirir ve oynar (hamle başına yaklaşık 0,6 sn, model çağrısı yok). Yalnızca başlığı bilgisayara karşı oyunu gösteren sayfada ve başlangıç konumundan çalışır; insanlara karşı çalışmaz. Deneme: `bench_browser.py oyun`. Geliştirme klasöründe `stockfish/stockfish.exe` gerekir (depoya eklenmez).
+
 Tüm animasyonlar 60 FPS hedefli WPF zaman çizelgeleriyle çalışır ve yalnızca dönüşüm ile saydamlığı değiştirir. Smoke testi çalışma sırasında saniyedeki kare sayısını ölçer.
 
 ## Kaynak ve Windows karşılıkları

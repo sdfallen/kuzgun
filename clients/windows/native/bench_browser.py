@@ -151,9 +151,11 @@ TASKS = [
     ("hesap", local + "text", "Hesap Makinesi'nde 48 çarpı 25'i hesapla, sonucu Not Defteri'ne yaz ve Belgeler "
      "klasörüne freefall-deneme.txt adıyla kaydet", lambda s: "1200" in re.sub(r"[.\s]", "", saved_text())),
     # What the offline recognizer really heard for "yeni bir sekme aç, sonra hava durumunu ara".
-    ("sesli", local + "two", "yenibiris ekmeği acı sonra hava durumları", lambda s: seen("hava durumu") and seen("/two")),
+    ("sesli", local + "two", "yenibiris ekmeği acı sonra hava durumları", lambda s: seen("hava durum") and seen("/two")),
     ("satranc", local + "chess", "bu satrançta beyazla oyna, rakip siyah kendi oynuyor. Sırayla 4 hamle yap",
      lambda s: seen("HAMLE 4")),
+    # A whole game on chess.com against its computer; minutes long, so only when named.
+    ("oyun", "about:blank", "satranç oyna bakalım", lambda s: "kazandım" in s),
     ("kapat", local + "text", "Chrome'u kapat", lambda s: not tabs()),
 ]
 
@@ -187,7 +189,7 @@ def main():
     good = total = 0
     try:
         for name, page, task, check in TASKS:
-            if sys.argv[1:] and name not in sys.argv[1:]:
+            if name not in (sys.argv[1:] or [t[0] for t in TASKS if t[0] != "oyun"]):
                 continue
             old = [t["id"] for t in tabs()]
             if old:

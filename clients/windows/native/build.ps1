@@ -17,10 +17,14 @@ if ($Runtime) {
         $ErrorActionPreference="Stop"
         if($LASTEXITCODE){throw "pip download failed"}
     }
+    $fish="stockfish-windows-x86-64-universal.zip"
+    if (!(Test-Path "$cache\$fish")) {
+        Invoke-WebRequest "https://github.com/official-stockfish/Stockfish/releases/download/sf_19/$fish" -OutFile "$cache\$fish"
+    }
     & $py "$PSScriptRoot\package.py" $Repo $stage $cache
     if($LASTEXITCODE){throw "Runtime failed"}
 }
-foreach ($name in "bridge.py","speech.py","winapps.py","uia.py","quick.py") {
+foreach ($name in "bridge.py","speech.py","winapps.py","uia.py","quick.py","chess_play.py") {
     Copy-Item -LiteralPath "$PSScriptRoot\$name" -Destination "$stage\engine\$name"
 }
 $fw="$env:windir\Microsoft.NET\Framework64\v4.0.30319"
