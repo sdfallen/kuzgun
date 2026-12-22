@@ -85,6 +85,8 @@ partial class Desktop {
 
         Start("account",new{op="account"});await Until(()=>child==null,45000);
         Require(Label("NoticeText").Text.Contains("doğrulandı"),"account");
+        Start("account",new{op="account",model=Models[0]});await Until(()=>child==null,45000);
+        Require(Label("NoticeText").Text=="Claude oturumu doğrulandı.","Claude account");
 
         Console.WriteLine("render tier "+(RenderCapability.Tier>>16));
         HideNotice();await Task.Delay(300);
@@ -129,6 +131,20 @@ partial class Desktop {
         Event(new Map{{"event","end"},{"status","error"},{"text","bağlantı yok"}});
         Require(Find<FrameworkElement>("NoticeAction").IsVisible&&Label("NoticeText").Text.Contains("bağlantı yok"),"retry notice");
         await Task.Delay(300);Shot("notice");
+        // A PC without Claude Code: one button installs, then signs in.
+        modelChoice=0;
+        Checked(new Map{{"event","checked"},{"need","missing"}});
+        Require((string)Btn("NoticeAction").Content=="Kur"&&Find<FrameworkElement>("NoticeAction").IsVisible,"install button");
+        await Task.Delay(300);Shot("setup-install");
+        Event(new Map{{"event","setup"},{"step","installing"}});
+        Require((string)Btn("NoticeAction").Content=="İptal","install can be cancelled");
+        Event(new Map{{"event","end"},{"status","error"},{"text","x"},{"need","signed-out"}});
+        Require((string)Btn("NoticeAction").Content=="Giriş yap","sign-in button after a failed task");
+        await Task.Delay(300);Shot("setup-signin");
+        Event(new Map{{"event","setup"},{"step","signing-in"}});await Task.Delay(300);Shot("setup-browser");
+        Event(new Map{{"event","setup"},{"step","ready"}});
+        Require(signedIn&&(string)Btn("NoticeAction").Content=="Tekrar dene","ready, the failed task can be sent again");
+        modelChoice=Demo;
         HideNotice();ClearChat();await Task.Delay(300);
 
         // Push-to-talk after the key is let go, on the real engine; the microphone stays closed.

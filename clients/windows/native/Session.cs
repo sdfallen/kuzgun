@@ -53,8 +53,11 @@ partial class Desktop {
         p.OutputDataReceived+=(s,e)=>{
             if(e.Data==null)return;
             composer.Dispatcher.BeginInvoke(new Action(()=>{
-                if(child!=p)return; // a waiting spare stays silent until it runs a task
-                try{Event(json.Deserialize<Map>(e.Data));}
+                try{
+                    var d=json.Deserialize<Map>(e.Data);
+                    if(child==p)Event(d);
+                    else if(child==null&&(p==spare||spare==null))Checked(d); // a waiting spare is silent, but for this
+                }
                 catch(Exception ex){Stop();Fail("Motor yanıtı okunamadı. "+ex.Message);}
             }));
         };
@@ -74,7 +77,7 @@ partial class Desktop {
     /// Keep the next task's engine ready: Python loaded, Codex started and signed in.
     void Prewarm(){
         if(quitting||spare!=null)return;
-        try{spare=Spawn();spareModel=Model;Send(spare,new{op="warm",model=Model});if(composer.IsVisible)Look();}
+        try{spare=Spawn();spareModel=Model;Send(spare,new{op="warm",model=Model,check=!signedIn});if(composer.IsVisible)Look();}
         catch(Exception){spare=null;}
     }
     /// The composer opened or typing began: the waiting engine gets its model
@@ -99,7 +102,7 @@ partial class Desktop {
     }
     void Limit(Process p){
         timeout?.Stop();
-        timeout=Data.Later(op=="run"?640000:45000,()=>{
+        timeout=Data.Later(op=="run"?640000:op=="setup"?1900000:45000,()=>{
             if(child==p){Stop();Fail("Zaman sınırı doldu.");}
         });
     }
@@ -117,6 +120,27 @@ partial class Desktop {
         if(run&&composer.IsVisible){composer.Activate();Draft.Focus();}
         Prewarm();
     }
+    // Claude Code on a PC without it ------------------------------------------
+
+    /// The waiting engine found out whether Claude Code is installed and signed in.
+    void Checked(Map d){
+        if(!Model.StartsWith("claude-cli:"))return;
+        if(d.S("need")=="ok")signedIn=true;
+        else if(d.S("need")!="")Need(d.S("need"));
+    }
+    /// One button for what is missing. "Kur" goes on to the sign-in by itself.
+    void Need(string what,string why=""){
+        failed=true;signedIn=false;overlay.Clear();
+        bool install=what=="missing";
+        Notice(why!=""?why:install?"Freefall, Claude Code ile çalışır. Bu bilgisayarda kurulu değil.":
+            "Claude hesabına giriş yapılmamış.",Info,button:install?"Kur":"Giriş yap",act:SetUp);
+    }
+    void SetUp(){
+        if(child!=null)return;
+        DropSpare(); // it holds the signed-out state
+        Start("setup",new{op="setup"});
+    }
+
     /// A short present-tense title for the pill, from the command the engine sent.
     static string Doing(string line){
         string verb=line.Split(' ')[0].ToLowerInvariant();
@@ -137,10 +161,24 @@ partial class Desktop {
     }
     void Event(Map d){
         var text=d.S("text");
+        if(d.S("need")!=""){started=true;Need(d.S("need"),d.S("event")=="setup"?text:"");return;}
         switch(d.S("event")){
+        case "setup":
+            started=true;
+            var step=d.S("step");
+            if(step=="installing")Notice("Claude Code kuruluyor… Birkaç dakika sürebilir.",Info,button:"İptal",act:Stop);
+            else if(step=="signing-in")Notice("Tarayıcıda açılan sayfada Claude hesabınla giriş yap.",Info,button:"İptal",act:Stop);
+            else if(step=="ready"){signedIn=true;Notice("Claude hazır.",Ok,retry:lastTask!="",ms:lastTask!=""?0:4000);}
+            else Notice("İptal edildi.",Halt,ms:3000);
+            break;
         case "account":
             started=true;
             var state=d.S("status");
+            if(state.StartsWith("claude-")){
+                if(state=="claude-ok"){signedIn=true;Notice("Claude oturumu doğrulandı.",Ok,ms:4000);}
+                else Need(state.Substring(7));
+                break;
+            }
             Notice(state=="chatgpt"?"ChatGPT oturumu doğrulandı. Codex CLI hazır.":
                 state=="api-key"?"API anahtarı oturumu kullanılamaz. Codex’te ChatGPT ile oturum aç.":
                 state=="missing"?"Codex CLI bulunamadı. Kurulumu kontrol et.":

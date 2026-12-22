@@ -42,12 +42,13 @@ partial class Desktop {
     readonly string prefs=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FreefallDesktop","prefs.json");
     readonly int self=Process.GetCurrentProcess().Id;
     readonly IntPtr handle;
-    bool quitting,hotMic,micHeld,started,failed,answered,toggle,voice=true;
+    bool signedIn,quitting,hotMic,micHeld,started,failed,answered,toggle,voice=true;
     int micKey,modelChoice;
     string op,lastTask="",modelName="",micShortcut="";
     Process child;
     DispatcherTimer timer,timeout,noticeTimer;
     Storyboard working,listening;
+    Action noticeAct; // what the notice's button does
     Process spare; // the next task's engine, already prepared
     string spareModel;
     IntPtr before; // the last foreground window that is not ours: the task's window
@@ -113,7 +114,7 @@ partial class Desktop {
         Draft.GotKeyboardFocus+=(s,e)=>Animate(Find<Border>("Halo"),UIElement.OpacityProperty,1,160);
         Draft.LostKeyboardFocus+=(s,e)=>Animate(Find<Border>("Halo"),UIElement.OpacityProperty,0,220);
         Btn("Action").Click+=(s,e)=>{if(Running)Stop();else Submit();};
-        Btn("NoticeAction").Click+=(s,e)=>{HideNotice();if(lastTask!="")Submit(lastTask);};
+        Btn("NoticeAction").Click+=(s,e)=>{HideNotice();noticeAct?.Invoke();};
         Btn("Mic").PreviewMouseLeftButtonDown+=(s,e)=>{e.Handled=true;Btn("Mic").CaptureMouse();StartMic();};
         Btn("Mic").PreviewMouseLeftButtonUp+=(s,e)=>{ReleaseMic();Btn("Mic").ReleaseMouseCapture();};
         Btn("Mic").LostMouseCapture+=(s,e)=>ReleaseMic();
@@ -281,10 +282,12 @@ partial class Desktop {
         while(history.Count>8)history.RemoveAt(0);
     }
     void ClearChat(){history.Clear();overlay.Caption.Fade();}
-    void Notice(string text,string icon="\uE946",bool retry=false,int ms=0){
+    void Notice(string text,string icon="\uE946",bool retry=false,int ms=0,string button=null,Action act=null){
         noticeTimer?.Stop();
         Label("NoticeText").Text=text;Label("NoticeIcon").Text=icon;
-        Visible("NoticeAction",retry&&lastTask!="");
+        if(act==null&&retry&&lastTask!=""){button="Tekrar dene";act=()=>Submit(lastTask);}
+        noticeAct=act;Btn("NoticeAction").Content=button;
+        Visible("NoticeAction",act!=null);
         var pill=Find<Border>("Notice");
         if(pill.Visibility!=Visibility.Visible){
             pill.Visibility=Visibility.Visible;
@@ -330,7 +333,7 @@ partial class Desktop {
         talk.Click+=(s,e)=>{voice=talk.IsChecked;Save();};
         void add(string header,Action a){var m=new MenuItem{Header=header};m.Click+=(s,e)=>a();menu.Items.Add(m);}
         menu.Items.Add(models);menu.Items.Add(talk);
-        add("Bağlantıyı denetle",()=>Start("account",new{op="account"}));
+        add("Bağlantıyı denetle",()=>Start("account",new{op="account",model=Model}));
         add("Konuşmayı unut",ClearChat);
         menu.Items.Add(new Separator());
         add("Gizle",Disappear);

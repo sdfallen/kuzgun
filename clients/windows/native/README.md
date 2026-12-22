@@ -19,6 +19,10 @@ Uygulamaları Başlat menüsünde aramadan, adıyla açar veya zaten açık penc
 
 Her turda öndeki pencerenin tıklanabilir öğeleri (düğme, menü, bağlantı, metin alanı) UI Automation ile okunup modele numaralı liste olarak verilir (`uia.py`, `uia/Uia.cs` → `freefall-uia.exe`); model koordinat tahmin etmek yerine `press #4` veya `type #7 "..."` yazabilir. Okuma 20–90 ms sürer, 400 ms'yi aşarsa o tur yalnızca ekran görüntüsüyle devam eder. Tıklamadan hemen önce öğenin hâlâ aynı yerde olduğu denetlenir. Kalabalık sayfada istekte adı geçen öğeler listenin başına alınır.
 
+Uygulama olmayan bir ad ("Poyraz'ı aç", "Poyraz'a yaz") kişi, sohbet, şarkı veya sayfa sayılır: ekranda varsa tıklanır, yoksa uygulamanın içinde aranır. Bulunamayan bir ad görevi bitirmez, model başka yol dener. "Poyraz'a … yaz" mesajı sorulmadan gönderir.
+
+Claude Code kurulu değilse hapın altında **Kur**, giriş yapılmamışsa **Giriş yap** düğmesi çıkar (`signin.py`). Kurulum resmî `https://claude.ai/install.ps1` betiğiyle, giriş `claude auth login` ile tarayıcıda yapılır; Freefall parolayı veya anahtarı görmez.
+
 Kısa ve bilinen istekler ekran görüntüsü ve model olmadan hemen yapılır (`quick.py`): sesi aç/kıs/kapat ya da "sesi yüzde 40 yap", müziği durdur/devam ettir, sonraki şarkı, bir uygulamayı aç/kapat, yeni sekme, sekmeyi kapat, geri dön, sayfayı yenile, masaüstünü göster, ekran görüntüsü al, saat kaç. Yalnızca bütün cümle eşleşirse; gerisi modele gider.
 
 Bas-konuş: kısayolu basılı tut, konuş, bırak; istek kendiliğinden gönderilir. Konuşma, hazır bekleyen motorda çevrimdışı ve söylenirken çözülür. Küçük Türkçe model uzun cümlelerde yanılabilir; planlayıcıya isteğin sesle geldiği söylenir.

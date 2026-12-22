@@ -25,7 +25,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(tempfile.gettempdir(), "freefall-bench")
 CHROME = os.path.join(os.environ["ProgramFiles"], "Google", "Chrome", "Application", "chrome.exe")
 MODEL = os.environ.get("FREEFALL_BENCH_MODEL", "claude-cli:claude-haiku-5-5")
-PORT, WEB = 9333, 8765
+PORT, WEB = 9333, 8791
+CHAT_APPS = re.compile("whatsapp|telegram|discord|messenger|signal|skype|teams|slack|instagram|outlook|mail", re.I)
 SAVED = os.path.join(os.path.expanduser("~"), "Documents", "freefall-deneme.txt")
 
 
@@ -44,6 +45,8 @@ def host():
     winapps.windows = lambda: [w for w in windows() if w[0] not in hidden]
 
     def start(path, *a):
+        if CHAT_APPS.search(path):
+            raise OSError("not in the bench")  # never the user's real chats
         if re.match(r"https?://", path, re.I) or path.lower().endswith("\\chrome"):
             subprocess.Popen(chrome_args(os.environ["BENCH_PROFILE"], *([path] if "://" in path else [])))
         else:
@@ -81,6 +84,15 @@ function draw(){b.innerHTML="";g.forEach((x,i)=>{let e=document.createElement("b
 e.ariaLabel=name(i)+" "+x;e.style.background=i==from?"#f6f669":last.includes(i)?"#cdd26a":((i>>3)+i)%2?"#739552":"#ebecd0";
 e.onclick=()=>hit(i);b.append(e)})}
 draw();setInterval(()=>c.textContent="Süre "+Math.floor((Date.now()-start)/1000),1000)</script>""",
+    "chat": """<title>Mesajlar</title><style>#l{float:left;width:300px;height:480px;overflow:auto}#l div{padding:14px;
+border-bottom:1px solid #ddd;cursor:pointer}#r{margin-left:330px}</style><input id=q placeholder="Kişi ara"><div id=l></div>
+<div id=r></div><script>const all=["Ayşe","Mehmet","Zeynep","Can","Elif","Burak","Deniz","Ece","Kerem","Selin","Onur","Poyraz","Umut"];
+function list(){l.innerHTML="";all.filter(n=>n.toLocaleLowerCase("tr").includes(q.value.toLocaleLowerCase("tr"))).forEach(n=>{
+let e=document.createElement("div");e.textContent=n;e.onclick=()=>show(n);l.append(e)})}
+function show(n){document.title="SOHBET "+n;r.innerHTML="<h2>"+n+"</h2><p id=log></p><input id=m placeholder='Mesaj yaz' size=40>";
+m.onkeydown=e=>{if(e.key=="Enter"&&m.value){log.textContent+=m.value;document.title="MESAJ "+n+"|"+m.value;m.value=""}}}
+q.oninput=list;list()</script>""",
+    "home": """<title>Ana sayfa</title><h1>Ana sayfa</h1><p><a href="/chat">Mesajlar</a><p><a href="/text">Duyurular</a>""",
     "two": """<title>İkinci sayfa</title><h1>İkinci sayfa</h1><p>Bu ikinci sayfadır.</p>""",
 }
 
@@ -154,6 +166,10 @@ TASKS = [
     ("sesli", local + "two", "yenibiris ekmeği acı sonra hava durumları", lambda s: seen("hava durum") and seen("/two")),
     ("satranc", local + "chess", "bu satrançta beyazla oyna, rakip siyah kendi oynuyor. Sırayla 4 hamle yap",
      lambda s: seen("HAMLE 4")),
+    # Names that are not apps.
+    ("kisi", local + "chat", "Poyraz'ı aç", lambda s: seen("SOHBET Poyraz")),
+    ("mesaj", local + "chat", "Poyraz'a akşam geliyor musun yaz", lambda s: seen("MESAJ Poyraz", "geliyor musun")),
+    ("ara", local + "home", "Poyraz'ın sohbetini aç", lambda s: seen("SOHBET Poyraz")),
     # A whole game on chess.com against its computer; minutes long, so only when named.
     ("oyun", "about:blank", "satranç oyna bakalım", lambda s: "kazandım" in s),
     ("kapat", local + "text", "Chrome'u kapat", lambda s: not tabs()),
@@ -182,7 +198,7 @@ def main():
     server = http.server.ThreadingHTTPServer(("127.0.0.1", WEB), Pages)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     before = {w[0] for w in winapps.windows()}
-    hidden = [w[0] for w in winapps.windows() if w[2] == "chrome.exe"]
+    hidden = [w[0] for w in winapps.windows() if w[2] == "chrome.exe" or CHAT_APPS.search(w[1] + w[2])]
     profile = tempfile.mkdtemp(prefix="freefall-chrome-")
     env = dict(os.environ, PYTHONPATH=os.path.join(HERE, "..", "..", "..", "src"), FREEFALL_TRACE="1",
                BENCH_HIDDEN=json.dumps(hidden), BENCH_PROFILE=profile)

@@ -406,7 +406,9 @@ def open_target(text: str) -> tuple[str, str, int | None]:
         else:
             os.startfile(text)
     except OSError:
-        raise OpenError(f'no app, folder or file named "{text}" (use the name shown in the Start menu)') from None
+        raise OpenError(f'no app, folder or file named "{text}". An app needs its Start menu name; a person, chat, song or '
+                        "page is opened by clicking it on the screen or searching for it in the app or site "
+                        "that has it") from None
     hit = _wait_for(before, want, exe_hint, OPEN_WAIT_S)
     if not hit:
         raise OpenError(f'"{name}" was started but its window did not come to the front within '

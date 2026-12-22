@@ -53,6 +53,14 @@ WAITING = ("When the next step depends on someone or something else (an opponent
            "not, reply with the single line wait 10000: Freefall ends the wait as soon as the screen changes. "
            "This is the one reply that may only wait; do not say that you are waiting. In a turn-based game, after "
            "your own move play nothing until a new move of the other side is on the board.")
+NAMES = ('open "Name" is only for apps, folders, files and links. Another name in the request ("Poyraz\'ı aç", '
+         '"Poyraz\'a yaz") is a person, chat, song, video, channel, server or page inside an app or site: when it is '
+         "on the screen, click it there; otherwise go to the app or site that has it (the one in front first) and "
+         "use its search. A search only lists results: click the right one in the next reply, and write done only "
+         "when the screen shows that it is open. \"Poyraz'a akşam gel yaz\" means send Poyraz the message \"akşam "
+         "gel\": open that chat, check its name at the top, then in one reply click the message box, type only the "
+         "message itself (not the person's name) and press return, which sends it.")
+MESSENGERS = re.compile(r"whatsapp|telegram|discord|messenger|signal|instagram|microsoft teams|slack|skype", re.I)
 CHESS = ("Asked to play chess yourself: play against the computer unless the user names another opponent. Open "
          "\"https://www.chess.com/play/computer\", then start a game (close popups, press Start and Play). As soon as "
          "the game has started, write the line open \"chess engine\": Freefall then plays the whole game by itself in "
@@ -91,7 +99,10 @@ def validate(req):
     return task, model or DEFAULT_MODEL
 
 
-def account():
+def account(model=""):
+    if model.startswith("claude-cli:"):
+        import signin
+        return "claude-" + signin.status()
     from freefall.providers import chatgpt
     exe = chatgpt.find_codex()
     return chatgpt.login_status(exe) if exe else "missing"
@@ -164,7 +175,8 @@ async def prepare(model):
     elif spec.startswith("claude-cli:"):
         provider = get_provider(spec, cfg)
         if not provider.exe:
-            raise RuntimeError("Claude Code CLI bulunamadı. Kurup `claude` ile oturum aç.")
+            from signin import SetupNeeded
+            raise SetupNeeded("missing")
         await provider.warm()
     else:
         if await asyncio.to_thread(account) != "chatgpt":
@@ -380,10 +392,11 @@ async def run(req, prepared=None):
             try:
                 kind, name, hwnd = await asyncio.to_thread(winapps.open_target, asked)
             except winapps.OpenError as exc:
-                res.error = str(exc)
+                # Not the end of the task: a quick model takes a person or a song for an app.
+                res.error = f"{exc}. {SOFT}"
                 return res
             except OSError as exc:
-                res.error = f"open failed: {exc.strerror or exc}"
+                res.error = f"{exc.strerror or exc}. Try another way. " + SOFT
                 return res
             self.target = (hwnd, name, asked) if hwnd else None
             if kind == "dialog":
@@ -465,7 +478,7 @@ async def run(req, prepared=None):
             if winapps.same_app(hwnd) or winapps.bring_front(hwnd, 1.0):
                 return None
             return (f'keys not sent: "{name}" is not in front any more. Click into the window you want '
-                    f'to type in, or write open "{name}" again.')
+                    f'to type in, or write open "{name}" again. ' + SOFT)
 
     class DesktopBrain(Brain):
         def _stop_on_refused(self, cmd, why):
@@ -485,9 +498,11 @@ async def run(req, prepared=None):
                                      stop_at_done=True, windows_open=True,
                                      language="tr", platform="windows"))
     trace("run: executor+gate+brain")
-    brain.hints += [STAY_DONE, BRIEF, ONE_REPLY, SAVE, FIND, CONTROLS, WAITING, CHESS]
+    brain.hints += [STAY_DONE, BRIEF, ONE_REPLY, SAVE, FIND, CONTROLS, NAMES, WAITING, CHESS]
     if req.get("spoken"):
         brain.hints.append(SPOKEN)
+    if chats := [n for n, _ in winapps.start_apps() if MESSENGERS.search(n)]:
+        brain.hints.append(f"Messaging apps on this PC (open one of these, not its website): {', '.join(chats)}.")
     # A near-live feed: the brain sees an action's effect within a fifth of a second.
     capture = Capturer(make_backend(), display, clock, ring, fps=FPS, max_edge=1280, gate=ChangeGate(local=True),
                        on_capture_lost=lambda: stop.trigger("Görüntü kaybedildi."))
@@ -520,7 +535,11 @@ async def run(req, prepared=None):
             status, text = outcome(executing.result(), brain.said)
             if status == "done" and executor.game_over:
                 text = executor.game_over
-            emit("end", status=status, text=text)
+            need = None
+            if status in ("error", "stuck") and model.startswith("claude-cli:"):
+                import signin
+                need = await asyncio.to_thread(signin.after_failure, text)
+            emit("end", status=status, text=text, need=need)
     finally:
         trace(f"run: user input events={monitor.user_events} takeovers={monitor.user_takeovers}")
         executor.release_all()
@@ -541,6 +560,13 @@ def main():
             model = validate(dict(text="-", model=req.get("model", "")))[1]
             prepared = await prepare(model)
             emit("warm")
+            if req.get("check") and model.startswith("claude-cli:"):
+                # Once per app start, beside the waiting: a signed-out CLI looks ready until the first task.
+                import signin
+
+                def check():
+                    emit("checked", need=signin.status())
+                threading.Thread(target=check, daemon=True).start()
             try:
                 while True:
                     line = await asyncio.to_thread(sys.stdin.buffer.raw.readline, 65536)
@@ -560,7 +586,10 @@ def main():
                 await close_providers()
         asyncio.run(warm())
     elif req["op"] == "account":
-        emit("account", status=account())
+        emit("account", status=account(str(req.get("model", ""))))
+    elif req["op"] == "setup":
+        import signin
+        signin.setup(emit)
     elif req["op"] == "run":
         asyncio.run(run(req))
     else:
@@ -571,4 +600,4 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
-        emit("error", text=str(exc)[:480] or type(exc).__name__)
+        emit("error", text=str(exc)[:480] or type(exc).__name__, need=getattr(exc, "need", None))
