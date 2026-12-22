@@ -42,6 +42,7 @@ partial class Desktop {
     readonly string prefs=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FreefallDesktop","prefs.json");
     readonly int self=Process.GetCurrentProcess().Id;
     readonly IntPtr handle;
+    bool hands,offline; // hands: the microphone was tapped and stays open; offline: speech is recognized on this PC
     bool signedIn,quitting,hotMic,micHeld,started,failed,answered,toggle,voice=true;
     int micKey,modelChoice;
     string op,lastTask="",modelName="",micShortcut="";
@@ -153,7 +154,7 @@ partial class Desktop {
         Btn("Action").ToolTip=Running&&empty?"Durdur":"Gönder";
         Btn("Action").IsEnabled=Running||!empty;
         Btn("Mic").IsEnabled=voice&&(child==null||op=="run"||op=="mic");
-        Btn("Mic").ToolTip=voice?"Basılı tut ve konuş"+(hotMic?"  ("+micShortcut+")":""):"Bağlam menüsünden bas-konuşu aç";
+        Btn("Mic").ToolTip=hands?"Sürekli dinliyor. Kapatmak için dokun":voice?"Basılı tut ve konuş, sürekli dinlemesi için bir kez dokun"+(hotMic?"  ("+micShortcut+")":""):"Bağlam menüsünden bas-konuşu aç";
     }
     void Typing(object s,KeyEventArgs e){
         bool shift=(Keyboard.Modifiers&ModifierKeys.Shift)!=0;
@@ -237,11 +238,11 @@ partial class Desktop {
         var request=new{op="run",text=whole,model=Model,spoken,front=before.ToInt64(),n=++serial};
         sending=true;Draft.Clear();sending=false; // no empty draft: this one is about to be sent
         Sweep();
-        if(spoken)op="run"; // before the working view: it reads Running
+        if(child!=null)op="run"; // the engine that heard it; before the working view: it reads Running
         SetRunning(true,spoken?"“"+text+"”":"Ekrana bakıyor…");
         overlay.Cursor.Appear(Dock());
         Yield();
-        if(spoken){started=false;Write(request);Limit(child);}
+        if(child!=null){started=false;Write(request);Limit(child);}
         else Start("run",request);
     }
     void Sweep(){
@@ -367,16 +368,31 @@ partial class Desktop {
                 if(models.Items[i] is MenuItem m&&m.IsCheckable)m.IsChecked=k++==modelChoice;
         };
         var talk=new MenuItem{Header="Bas-konuş",IsCheckable=true};
-        menu.Opened+=(s,e)=>talk.IsChecked=voice;
+        var local=new MenuItem{Header="Sesi bu bilgisayarda çöz (daha az doğru)",IsCheckable=true};
+        menu.Opened+=(s,e)=>{talk.IsChecked=voice;local.IsChecked=offline;};
+        local.Click+=(s,e)=>{offline=local.IsChecked;Save();};
         talk.Click+=(s,e)=>{voice=talk.IsChecked;Save();};
         void add(string header,Action a){var m=new MenuItem{Header=header};m.Click+=(s,e)=>a();menu.Items.Add(m);}
-        menu.Items.Add(models);menu.Items.Add(talk);
+        menu.Items.Add(models);menu.Items.Add(talk);menu.Items.Add(local);
         add("Bağlantıyı denetle",()=>Start("account",new{op="account",model=Model}));
         add("Konuşmayı unut",ClearChat);
+        add("Aklında tuttukları…",OpenMemory);
+        var hush=new MenuItem{Header="Canlı altyazıyı kapat"};
+        hush.Click+=(s,e)=>{Send(child??spare,new{op="hush"});overlay.Subtitles.Say("");};
+        menu.Opened+=(s,e)=>hush.Visibility=overlay.Subtitles.IsVisible?Visibility.Visible:Visibility.Collapsed;
+        menu.Items.Add(hush);
         menu.Items.Add(new Separator());
         add("Gizle",Disappear);
         add("Freefall’dan çık",Quit);
         return menu;
+    }
+    /// What Freefall was asked to keep in mind (memory.py): the user can read and change it.
+    void OpenMemory(){
+        try{
+            var file=Path.Combine(Path.GetDirectoryName(prefs),"memory.txt");
+            if(!File.Exists(file)){Directory.CreateDirectory(Path.GetDirectoryName(file));File.WriteAllText(file,"");}
+            Process.Start("notepad.exe","\""+file+"\"");
+        }catch(Exception){}
     }
     void Preferences(){
         UnregisterHotKey(handle,2);
@@ -396,13 +412,13 @@ partial class Desktop {
         Preferences();
         try{
             Directory.CreateDirectory(Path.GetDirectoryName(prefs));
-            File.WriteAllText(prefs,json.Serialize(new{voice,planner=modelChoice,name=modelName,left=composer.Left,top=composer.Top}));
+            File.WriteAllText(prefs,json.Serialize(new{voice,offline,planner=modelChoice,name=modelName,left=composer.Left,top=composer.Top}));
         }catch(Exception){}
     }
     void Load(){
         Map d=new Map();
         try{ d=json.Deserialize<Map>(File.ReadAllText(prefs))??new Map(); }catch(Exception){}
-        voice=d.S("voice")!="False";
+        voice=d.S("voice")!="False";offline=d.S("offline")=="True";
         modelName=d.S("name");
         if(!System.Text.RegularExpressions.Regex.IsMatch(modelName,@"^[a-zA-Z0-9._-]{0,80}$"))modelName="";
         // "planner" replaces the old "model" key; anything unknown starts on the fastest model.
@@ -422,7 +438,7 @@ partial class Desktop {
     IntPtr Keys(IntPtr h,int msg,IntPtr w,IntPtr l,ref bool handled){
         if(msg==0x312){
             if((int)w==1) Toggle();
-            else if((int)w==2&&!micHeld&&(child==null||Running)){
+            else if((int)w==2&&!micHeld&&(hands||child==null||Running)){
                 StartMic();
                 timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(16)};
                 timer.Tick+=(s,e)=>{if((GetAsyncKeyState(micKey)&0x8000)==0 || !micHeld)ReleaseMic();};
@@ -432,16 +448,31 @@ partial class Desktop {
         return IntPtr.Zero;
     }
     void StartMic(){
+        if(hands){CloseMic();return;}
         if(micHeld||!voice||(child!=null&&!Running))return;
-        micHeld=true;
-        var request=new{op="mic",front=before.ToInt64(),before=Running?"":Compose(Draft.Text==""?"":Draft.Text.Trim()+" ")};
+        micHeld=true;pressed=DateTime.UtcNow;
+        var request=new{op="mic",front=before.ToInt64(),before=Running?"":Compose(Draft.Text==""?"":Draft.Text.Trim()+" "),offline};
         if(Running){Write(request);return;} // said to the running task
         if(!composer.IsVisible)Appear();
         Start("mic",request);
     }
+    const int TapMs=300;
+    DateTime pressed;
     void ReleaseMic(){
         timer?.Stop();
-        if(micHeld){micHeld=false;Write(new{op="release"});}
+        if(!micHeld)return;
+        micHeld=false;
+        if((DateTime.UtcNow-pressed).TotalMilliseconds>TapMs){Write(new{op="release"});return;}
+        hands=true; // a tap: every sentence is a request, until the next tap
+        Write(new{op="hands"});
+        if(op=="mic"){started=true;Idle();}
+        Listening(true);Heard("Dinleniyor…");Refresh();
+    }
+    void CloseMic(){
+        if(!hands)return;
+        hands=false;
+        Send(child??spare,new{op="release"});
+        Listening(false);Label("Hint").Text="Bilgisayarı kontrol et";Refresh();
     }
 
     void Quit(){

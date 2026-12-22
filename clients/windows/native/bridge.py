@@ -6,6 +6,7 @@ A request is thought through while it is still being typed or spoken and acts
 only once it is sent; what the user says during a task changes that task.
 """
 import asyncio
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,7 @@ import urllib.parse
 
 # Skydive runs on GPT-6.1 Terra. Low effort: a screen step needs a quick look, not a long think.
 DEFAULT_MODEL = "gpt-6.1-terra"
-MAX_TURNS, MAX_SECONDS = 400, 3600  # of one task: a game or a long watch takes many
+MAX_TURNS, MAX_SECONDS = 1000, 86400  # of one task: a lesson, a watch or "at three o'clock" takes long
 EFFORT = "low"
 FPS = 5
 SHORT_WAIT_MS = 300  # a longer wait is for the screen: it ends when the screen has changed
@@ -53,11 +54,23 @@ FIND = ("To reach something in a page, document or list that is not on the scree
         "(open \"https://www.youtube.com/results?search_query=...\").")
 CONTROLS = ("When the context lists elements, use press #N and type #N for every control in the list, never its "
             "pixel coordinates. For a dropdown (combobox): press #N, type the option's name, press return.")
-WAITING = ("When the next step depends on someone or something else (an opponent's move, a download, an answer), "
-           "first look at this turn's screenshot: it may have happened already, then act on it. Only when it has "
-           "not, reply with the single line wait 10000: Freefall ends the wait as soon as the screen changes. "
-           "This is the one reply that may only wait; do not say that you are waiting. In a turn-based game, after "
+WAITING = ("When the next step depends on someone or something else (an opponent's move, a download, an answer, \"when X "
+           "happens do Y\"), first look at this turn's screenshot: it may have happened already, then act on it. Only when "
+           "it has not, reply with the single line: wait for a change\n"
+           "It lasts until the screen changes, for hours if need be; look then, and write it again while the awaited thing "
+           "has not happened. For a time of day write: wait until 15:30\nand for a duration: wait 20 minutes\n"
+           "These are the only replies that may only wait; do not say that you are waiting. In a turn-based game, after "
            "your own move play nothing until a new move of the other side is on the board.")
+TEACH = ("When the user wants to learn or do something themselves (\"öğret\", \"nereye tıklayacağım\", \"adım adım göster\", "
+         "\"ben yapayım\"), you never click, type or press for them, not even open. Each reply is exactly these two lines, for "
+         "the one next step:\nbox #N \"what to do there, 2 to 8 words\" keep\nwait for the user\n"
+         "(box X Y W H \"...\" keep when it is not in the list; for a key: label X Y \"Ctrl + S'ye bas\" keep.) "
+         "Freefall shows it until the user has done something, then you see the screen: go on with the next step, or point "
+         "again and say in the label what to correct. No done before the last step is really done. When the user asks you to "
+         "take over (\"sen yap\", \"devam et\", \"bitir\"), do the rest yourself at once.")
+MEMORY = ("When the user tells you how to behave from now on or a lasting fact (\"bundan sonra\", \"her zaman\", \"unutma\", "
+          "\"benim adım\", a preferred app or language), write the line remember \"one short sentence\" besides doing the rest. "
+          "When something remembered no longer holds or they want it forgotten: forget \"its words\".")
 NAMES = ('open "Name" is not for people or things inside an app. Such a name in the request ("Poyraz\'ı aç", '
          '"Poyraz\'a yaz") is a person, chat, song, video, channel, server or page of an app or site: when it is '
          "on the screen, click it there; otherwise go to the app or site that has it (the one in front first) and "
@@ -74,6 +87,15 @@ CHESS = ("Asked to play chess yourself: play against the computer unless the use
          "about half a second per move. Do not move pieces yourself there. It works only on that page, from the "
          "start position; never use it against a person.")
 CHESS_ENGINE = "chess engine"
+PUZZLES = ("Asked to play 2048: open \"https://play2048.co/\" (unless a 2048 board is already on the screen); when the board "
+           "is there write the one line 2048 engine\nFreefall then plays by itself, several moves a second. For a game that is "
+           "already going on add its 16 numbers row by row, 0 for an empty cell: 2048 engine 0 2 0 0 4 0 0 2 0 0 0 0 0 0 0 0\n"
+           "Asked to solve a Sudoku on the screen: write one line with the whole grid's place in the screenshot (X Y W H of its "
+           "outer frame) and its 81 cells row by row, 0 for an empty one: sudoku 412 180 540 540 "
+           "530070000 600195000 098000060 800060003 400803001 700020006 060000280 000419005 000080079\n"
+           "Freefall solves it and fills it in. Read every digit with care: a wrong one is reported back to you.\n"
+           "Other games: send the next moves you are sure of together in one reply (press left, press up, ...), up to six, and "
+           "do not stop or ask until the game is over or the user says so.")
 READING = ('Freefall can read things for you: the line open "contents of ..." gives you their text in the next turn, much '
            'more than the screen shows. open "contents of this PC": its model, board, processor, memory type and slots, '
            'graphics, drives, Windows and load. open "contents of https://...": shows that page or PDF in the browser and '
@@ -107,6 +129,17 @@ READING = ('Freefall can read things for you: the line open "contents of ..." gi
 CONTENTS = "contents of "
 SEARCH_FOR = re.compile(r"(?:search (?:the web |web |internet )?for|web search:?) (.+)", re.I)
 SCROLL_TO = "scroll to "
+SOUND = ("Freefall hears what this PC plays (a video, a call, a stream, a lesson) without opening anything. For live "
+         "subtitles or a live translation of it (\"altyazı\", \"çevir\", \"ne diyor bunlar\") write one line and then done: "
+         "captions SPOKEN to SHOWN, two-letter languages, first the one spoken there (what the user says, else judged from the "
+         "screen), then the one to show (what the user says, else the user's own). An English video for a Turkish user: "
+         "captions en to tr. A Turkish talk shown in English: captions tr to en. Subtitles without translation: captions tr. "
+         "They stay on while the user goes on. To take notes without showing words: notes en. Add from the microphone "
+         "when people in the room are meant. captions off ends it. What was said so far (for a summary, notes, an answer): "
+         "open \"contents of the sound\", then answer from it or type it where the user wants it.")
+REMEMBER = re.compile(r"(remember|forget) (.+)", re.I | re.S)
+WAIT = re.compile(r"wait (?:for (?P<what>.+)|until (?P<h>\d{1,2})[:.](?P<m>\d{2}).*|(?P<n>\d+) ?(?P<unit>second|minute|hour)s?)", re.I)
+TYPING_S = 1.2  # the user has finished typing after this long without a key
 FIND_ON = re.compile(r"find (.+?) on (this site|https?://\S+)", re.I)
 SPOKEN = ("The request was spoken and written down by a small offline recognizer: words may be misheard, split or "
           "joined (\"yenibiris ekmeği acı\" is \"yeni bir sekme aç\"). Read it aloud in your head and do what the "
@@ -173,10 +206,14 @@ def planner_prompt():
     for every task: the CLI process waiting for the next one is started with
     it, and the model provider keeps it cached."""
     from freefall.brain.prompt import system_prompt
+    import memory
     import winapps
-    rules = [STAY_DONE, BRIEF, ONE_REPLY, SAVE, FIND, CONTROLS, NAMES, READING, WAITING, CHESS]
+    rules = [STAY_DONE, BRIEF, ONE_REPLY, SAVE, FIND, CONTROLS, NAMES, READING, WAITING, TEACH, MEMORY, CHESS, PUZZLES, SOUND]
     if chats := [n for n, _ in winapps.start_apps() if MESSENGERS.search(n)]:
         rules.append(f"Messaging apps on this PC (open one of these, not its website): {', '.join(chats)}.")
+    if kept := memory.lines():
+        rules.append("The user's own standing wishes. Follow every one of them in every task and in every text you show "
+                     "(say, answer, done), before the style rules above:\n- " + "\n- ".join(kept))
     prompt = system_prompt("pixels", elements=True, language="tr", platform="windows", windows_open=True)
     return "\n".join([prompt, *rules]), rules
 
@@ -383,6 +420,7 @@ async def run(ticket, prepared):
     from freefall.commands import SHOW_VERBS
     from freefall.providers import chatgpt
     from freefall.safety import SafetyGate
+    import captions
     import reading
     import webpage
     trace("run: imports")
@@ -398,6 +436,7 @@ async def run(ticket, prepared):
         link_seq = link = None
         acted_on = None  # the frame of the last reply that did something
         acted_seq, expects_dialog = 0, False  # the newest frame before its last input; that input was ctrl+s or the like
+        shown = None  # the middle of the last thing marked on the screen
         # How a chess game ended: the model wrote its own done before the first move.
         game_over = None
 
@@ -447,6 +486,18 @@ async def run(ticket, prepared):
             self.just_read = cmd.verb == "open" and bool(re.match(r"(contents of|find|search for|search the web for|web search) ", cmd.args["text"], re.I))
             if cmd.verb == "open" and (query := self.query(cmd.args["text"].strip())):
                 return await self.search(ExecResult(cmd), *query, frame)
+            if cmd.verb == "open" and (wait := WAIT.fullmatch(cmd.args["text"].strip())):
+                return await self.stand_by(ExecResult(cmd), wait, frame)
+            if cmd.verb == "open" and (kept := REMEMBER.fullmatch(cmd.args["text"].strip())):
+                import memory
+                change = memory.remember if kept[1].lower() == "remember" else memory.forget
+                await asyncio.to_thread(change, kept[2].strip(' "\''))
+                self.just_read = True
+                res = ExecResult(cmd)
+                res.posted_t, res.injected = self.clock.now(), True
+                return res
+            if cmd.verb == "open" and (wanted := captions.WANTED.fullmatch(cmd.args["text"].strip())):
+                return self.subtitles(ExecResult(cmd), wanted)
             if cmd.verb == "open" and cmd.args["text"].lower().startswith(SCROLL_TO):
                 return await self.scroll_to(ExecResult(cmd), cmd.args["text"][len(SCROLL_TO):].strip(' "\''), frame)
             if cmd.verb == "open" and (on := FIND_ON.fullmatch(cmd.args["text"].strip())):
@@ -491,6 +542,8 @@ async def run(ticket, prepared):
             if cmd.verb in SHOW_VERBS and frame:
                 emit("draw", verb=cmd.verb, args=cmd.args, width=frame.width, height=frame.height,
                      x=display.x, y=display.y, w=display.width_pt, h=display.height_pt)
+                if "x" in (spot := cmd.args.get("element") or cmd.args):
+                    self.shown = Mapping.for_frame(frame).to_global(spot["x"] + spot.get("w", 0) // 2, spot["y"] + spot.get("h", 0) // 2)
             elif cmd.verb == "say":
                 emit("answer", text=cmd.args["text"])
             if cmd.verb == "wait" and cmd.args["ms"] > SHORT_WAIT_MS and frame:
@@ -528,6 +581,8 @@ async def run(ticket, prepared):
             key = winapps.fold(asked)
             if key == CHESS_ENGINE:
                 return await self.chess(res)
+            if key.startswith(("2048 engine", "sudoku ")):
+                return await self.puzzle(res, asked, frame)
             if key in self.closed and not await asyncio.to_thread(winapps.is_open, asked):
                 # Reopening what this task closed: a quick model read the closing
                 # window as still open. Say so once; a second open is meant.
@@ -577,7 +632,10 @@ async def run(ticket, prepared):
             if key in ("this page", "bu sayfa"):
                 this_page, name = True, self.link if loading else None
             try:
-                if key in ("this pc", "this computer", "bu bilgisayar"):
+                if key in ("the sound", "the captions", "the notes"):
+                    emit("step", text="read duyulanlar")
+                    text = captions.captions.transcript() or "Nothing was heard yet."
+                elif key in ("this pc", "this computer", "bu bilgisayar"):
                     emit("step", text="read bu bilgisayarın özellikleri")
                     text = await asyncio.to_thread(pcinfo.facts)
                 elif this_page or re.match(r"(https?://|www\.)", name, re.I):
@@ -604,6 +662,61 @@ async def run(ticket, prepared):
                 return res
             self.only_results = bool(webpage.SEARCH.search(text[:400])) and text.startswith("Page ")
             return self.hand_over(res, text, frame)
+
+        def subtitles(self, res, wanted):
+            if wanted["off"]:
+                captions.captions.stop()
+            else:
+                hidden = wanted["how"].lower() == "notes"
+                captions.captions.start((lambda text: None) if hidden else (lambda text: emit("caption", text=text)),
+                                        wanted["said"], wanted["shown"], bool(wanted["mic"]))
+            emit("step", text="captions off" if wanted["off"] else "captions on")
+            self.just_read = True
+            res.posted_t, res.injected = self.clock.now(), True
+            return res
+
+        async def stand_by(self, res, wait, frame):
+            """Until the user, the screen or the clock moves on. No model is asked meanwhile."""
+            self.just_read, came = True, "It is time."
+            if wait["what"] and re.search(r"\buser\b", wait["what"], re.I):
+                emit("step", text="wait user", at=dict(x=int(self.shown[0]), y=int(self.shown[1]), click=False) if self.shown else None)
+                acts = asyncio.Queue()
+                loop = asyncio.get_running_loop()
+                monitor.on_user_input = lambda kind, key, now: loop.call_soon_threadsafe(acts.put_nowait, kind)
+                try:
+                    kind = await acts.get()
+                    while kind in ("mouse_move", "mouse_drag"):
+                        kind = await acts.get()
+                    seq = ring.seq
+                    with contextlib.suppress(asyncio.TimeoutError):  # a click alone, or typing and scrolling to its end
+                        while True:
+                            still = TYPING_S if kind.startswith("key") or kind == "scroll" else .4
+                            async with asyncio.timeout(still):
+                                while (kind := await acts.get()).startswith("mouse_m"):
+                                    pass
+                finally:
+                    monitor.on_user_input = None
+                await until_change(ring, seq, 1.0)
+                emit("draw", verb="clear", args={}, width=1, height=1, x=0, y=0, w=1, h=1)
+                came = "The user has done something: see on the screen what, and go on from there."
+            elif wait["what"]:
+                emit("step", text="wait change")
+                await until_change(ring, frame.seq if frame else ring.seq, MAX_SECONDS)
+                came = "The screen has changed: look whether it is what you were waiting for."
+            else:
+                if wait["h"]:
+                    now = time.localtime()
+                    left = (int(wait["h"]) * 3600 + int(wait["m"]) * 60 - now.tm_hour * 3600 - now.tm_min * 60 - now.tm_sec) % 86400
+                    emit("step", text=f"wait until {int(wait['h']):02}:{wait['m']}")
+                else:
+                    left = int(wait["n"]) * {"second": 1, "minute": 60, "hour": 3600}[wait["unit"].lower()]
+                    emit("step", text="wait until " + time.strftime("%H:%M", time.localtime(time.time() + left)))
+                await asyncio.sleep(left)
+            brain.feedback.append(came)
+            res.posted_t, res.injected = self.clock.now(), True
+            if frame is not None:
+                self.link_seq, self.link = frame.seq, None  # what follows was written before the wait
+            return res
 
         async def scroll_to(self, res, text, frame):
             emit("step", text="scroll")
@@ -722,6 +835,53 @@ async def run(ticket, prepared):
             res.posted_t, res.injected = self.clock.now(), True
             return res
 
+        async def puzzle(self, res, asked, frame):
+            """2048 or a Sudoku, played here from the screen."""
+            import mss
+            import puzzles
+            from PIL import Image
+            loop = asyncio.get_running_loop()
+
+            def click(x, y):
+                if not self.finger.tap(display.x + x, display.y + y):
+                    for kind in ("mouse_move", "mouse_down", "mouse_up"):
+                        self.backend.post(OSEvent(kind, display.x + x, display.y + y))
+
+            def press(key):
+                self.backend.post(OSEvent("key_down", key=key))
+                self.backend.post(OSEvent("key_up", key=key))
+
+            def play():
+                stopped = lambda: self.killswitch.stopped or ticket.changed.is_set()
+                step = lambda text: loop.call_soon_threadsafe(lambda: emit("step", text=text))
+                with mss.MSS() as screen:
+                    def grab(box):
+                        x, y, right, below = box or (0, 0, int(display.width_pt), int(display.height_pt))
+                        shot = screen.grab(dict(left=int(display.x) + x, top=int(display.y) + y, width=right - x, height=below - y))
+                        return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+                    if asked.lower().startswith("sudoku"):
+                        m = Mapping.for_frame(frame)
+
+                        def place(x, y):
+                            gx, gy = m.to_global(x, y)
+                            return gx - display.x, gy - display.y
+                        return puzzles.play_sudoku(asked[6:], place, grab, click, press, stopped, step)
+                    return puzzles.play_2048(grab, click, press, stopped, step, [int(n) for n in asked.split()[2:] if n.isdigit()])
+            self.target = None
+            emit("aside")
+            try:
+                how = await asyncio.to_thread(play)
+            except puzzles.GameError as exc:
+                res.error = f"not played: {exc}. " + SOFT
+                trace("  " + res.error)
+                return res
+            self.game_over = how
+            brain.feedback.append(f"The game is over: {how} Write done.")
+            emit("answer", text=how)
+            trace("  puzzle: " + how)
+            res.posted_t, res.injected = self.clock.now(), True
+            return res
+
         async def element(self, cmd, frame):
             """press #N, focus #N, type #N "...": a click at the element's
             centre (the user sees the cursor go there), then the typing."""
@@ -796,6 +956,11 @@ async def run(ticket, prepared):
 
         async def _settle(self):
             return False if executor.just_read or ticket.changed.is_set() else await super()._settle()
+
+        def _repeats(self, cmd):
+            # Waiting once more is no third attempt at the same thing.
+            waits = cmd.verb == "open" and WAIT.fullmatch(cmd.args["text"].strip())
+            return not waits and super()._repeats(cmd)
 
         def _stop_on_refused(self, cmd, why):
             # A line the executor turned down before sending anything: tell
@@ -883,6 +1048,7 @@ class Engine:
     def __init__(self, model, prepared):
         self.model, self.prepared, self.provider = model, prepared, prepared[1]
         self.ticket = self.work = self.timer = self.hearing = self.released = None
+        self.before, self.front = "", 0  # see on_context
         self.drafts, self.loop, self.inbox = 0, asyncio.get_running_loop(), asyncio.Queue()
 
     def read(self):
@@ -944,6 +1110,7 @@ class Engine:
                 trace(f"rest: {exc!r}")
 
     async def on_run(self, msg):
+        import winapps
         self.quiet()
         self.drafts, ticket = 0, self.ticket
         if ticket and not ticket.over:
@@ -951,7 +1118,7 @@ class Engine:
                 ticket.n = msg.get("n", 0)
                 ticket.add(asked(str(msg.get("text", "")).strip()))
                 return
-            if ticket.req["text"] == msg["text"] and ticket.req.get("front") == msg.get("front") \
+            if winapps.fold(ticket.req["text"]) == winapps.fold(msg["text"]) and ticket.req.get("front") == msg.get("front") \
                     and time.monotonic() - ticket.born < DRAFT_S:
                 ticket.n = msg.get("n", 0)
                 ticket.go.set()
@@ -988,6 +1155,12 @@ class Engine:
     async def on_look(self, msg):
         if not self.ticket or self.ticket.over:
             look(msg, self.provider)
+        import ear
+        if msg.get("voice") and ear.PROFILE.exists():  # they have spoken to it before: the recognizer comes up now
+            def warm():
+                with contextlib.suppress(ear.Deaf, OSError):
+                    ear.ear.warm()
+            threading.Thread(target=warm, daemon=True).start()
 
     async def on_hold(self, msg):
         if self.ticket and not self.ticket.drafting:
@@ -1005,14 +1178,28 @@ class Engine:
         if self.ticket and not self.ticket.over:
             self.ticket.drop() if self.ticket.drafting else self.ticket.stop.trigger("Durduruldu.")
 
+    async def on_hush(self, msg):
+        import captions
+        captions.captions.stop()
+
     async def on_mic(self, msg):
         """Spoken: the words go to the app, which sends them back as the task."""
         if self.hearing and not self.hearing.done():
             return
+        from speech import Released
         await self.on_look(msg)
-        self.released = threading.Event()
-        self.released.cancelled = False
+        self.before, self.front = str(msg.get("before", "")), msg.get("front")
+        self.released = Released()
         self.hearing = asyncio.ensure_future(self.hear(msg, self.released))
+
+    async def on_hands(self, msg):
+        """The key was only tapped: from now on every sentence is a request."""
+        if self.released:
+            self.released.hands = True
+
+    async def on_context(self, msg):
+        """What goes before the next words, in hands-free mode."""
+        self.before, self.front = str(msg.get("before", "")), msg.get("front")
 
     async def on_release(self, msg):
         if self.released:
@@ -1023,12 +1210,14 @@ class Engine:
 
         def heard(text):
             emit("partial", text=text)
-            draft = dict(op="draft", text=str(msg.get("before", "")) + text, front=msg.get("front"), model=self.model,
-                         spoken=True)
+            draft = dict(op="draft", text=self.before + text, front=self.front, model=self.model, spoken=True)
             self.loop.call_soon_threadsafe(self.inbox.put_nowait, draft)
+
+        def said(text):
+            emit("transcript", text=text)
         try:
-            text = await asyncio.to_thread(listen_to, emit, released, heard)
-            if released.cancelled:
+            text = await asyncio.to_thread(listen_to, emit, released, heard, said, bool(msg.get("offline")))
+            if released.cancelled or released.hands:
                 emit("unheard", text="")
             elif text:
                 emit("transcript", text=text)

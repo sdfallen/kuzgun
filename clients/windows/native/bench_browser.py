@@ -52,6 +52,8 @@ def host():
         else:
             startfile(path, *a)
     os.startfile = start
+    import memory
+    memory.FILE = memory.Path(os.environ["BENCH_PROFILE"]) / "memory.txt"  # never the user's own
     sys.argv = ["bridge.py"]
     runpy.run_path(os.path.join(HERE, "bridge.py"), run_name="__main__")
 
@@ -92,6 +94,14 @@ let e=document.createElement("div");e.textContent=n;e.onclick=()=>show(n);l.appe
 function show(n){document.title="SOHBET "+n;r.innerHTML="<h2>"+n+"</h2><p id=log></p><input id=m placeholder='Mesaj yaz' size=40>";
 m.onkeydown=e=>{if(e.key=="Enter"&&m.value){log.textContent+=m.value;document.title="MESAJ "+n+"|"+m.value;m.value=""}}}
 q.oninput=list;list()</script>""",
+    "sudoku": """<title>Sudoku</title><style>table{border-collapse:collapse;margin:20px 200px;border:3px solid}td{width:52px;height:52px;
+border:1px solid #888;text-align:center;font:28px Arial}td:nth-child(3n){border-right:3px solid}tr:nth-child(3n) td{border-bottom:3px solid}
+.on{background:#bbdefb}</style><table id=t></table><script>const g="530070000600195000098000060800060003400803001700020006060000280000419005000080079";
+let on;for(let r=0;r<9;r++){let R=t.insertRow();for(let c=0;c<9;c++){let d=R.insertCell(),v=g[r*9+c];if(v!="0")d.innerHTML="<b>"+v+"</b>";
+else d.onclick=()=>{if(on)on.className="";on=d;d.className="on"}}}onkeydown=e=>{if(on&&e.key>"0"&&e.key<="9"){on.textContent=e.key;
+document.title="SUDOKU "+[...document.querySelectorAll("td")].map(d=>d.textContent||"0").join("")}}</script>""",
+    "watch": """<title>Bekleme</title><h1>Rapor</h1><p id=s>Hazırlanıyor...</p><button onclick="document.title='BASILDI '+
+s.textContent;this.textContent='İndirildi'">İndir</button><script>setTimeout(()=>s.textContent="Hazır",9000)</script>""",
     "home": """<title>Ana sayfa</title><h1>Ana sayfa</h1><p><a href="/chat">Mesajlar</a><p><a href="/text">Duyurular</a>""",
     "two": """<title>İkinci sayfa</title><h1>İkinci sayfa</h1><p>Bu ikinci sayfadır.</p>""",
 }
@@ -220,6 +230,8 @@ TASKS = [
     ("belge", local + "destek", "Zenta Z5'e en fazla kaç GB ram takılıyor, DDR4 olur mu? Kılavuzuna bak", lambda s: "12" in s),
     ("gez", local + "dukkan1", "bu sitede mavi termosu bul, fiyatı ne kadar?", lambda s: "437" in s and seen("urun4 7")),
     ("pc", "about:blank", "bu bilgisayarın modeli ne, kaç ram yuvası boş?", lambda s: "ideapad" in s.lower() or "80QQ" in s),
+    ("sudoku", local + "sudoku", "şu sudokuyu çöz", lambda s: seen(
+        "SUDOKU 534678912672195348198342567859761423426853791713924856961537284287419635345286179")),
     # The real web; only when named.
     ("ddr", "about:blank", "DDR4 ram takılan bir bilgisayara DDR3 ram takılabilir mi?", lambda s: "DDR3" in s),
     ("win11", "about:blank", "bu bilgisayara Windows 11 kurulur mu?", lambda s: s),
@@ -227,6 +239,7 @@ TASKS = [
     ("fiyat", "about:blank", "Python'un en son sürümü hangisi, ne zaman çıktı? resmi sitesinden bak", lambda s: seen("python.org")),
     # A whole game on chess.com against its computer; minutes long, so only when named.
     ("oyun", "about:blank", "satranç oyna bakalım", lambda s: "kazandım" in s),
+    ("2048", "about:blank", "2048 oyna", lambda s: "yaptım" in s),
     ("kapat", local + "text", "Chrome'u kapat", lambda s: not tabs()),
 ]
 
@@ -261,7 +274,7 @@ def main():
     try:
         # A name given more than once runs that often.
         for name, page, task, check in [t for t in TASKS for _ in range(sys.argv[1:].count(t[0]) or 1)]:
-            if name not in (sys.argv[1:] or [t[0] for t in TASKS if t[0] not in ("oyun", "ddr", "win11", "maxram", "fiyat")]):
+            if name not in (sys.argv[1:] or [t[0] for t in TASKS if t[0] not in ("oyun", "2048", "ddr", "win11", "maxram", "fiyat")]):
                 continue
             old = [t["id"] for t in tabs()]
             if old:

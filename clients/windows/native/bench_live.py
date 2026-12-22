@@ -1,9 +1,11 @@
 """What the app does around a task, on the real engine and a throwaway Chrome: a request
 thought through while it is typed, a second task right after the first, a change of mind
-in the middle. Prints the time from the message to the first action.
+in the middle, a lesson, a wait for something, a lasting wish. Prints the time from the
+message to the first action.
 
-    python bench_live.py [draft follow steer pause late]
+    python bench_live.py [draft follow steer pause late teach watch later memory sound]
 """
+import ctypes
 import functools
 import json
 import os
@@ -45,6 +47,21 @@ class Engine:
             at, e = self.events.get(timeout=max(.01, end - time.perf_counter()))
             if e["event"] in names or e["event"] == "error":
                 return at, e
+
+
+def user(at=None, text=""):
+    """The user's own hand: a click at `at`, then typing."""
+    u = ctypes.windll.user32
+    if at:
+        u.SetCursorPos(at["x"], at["y"])
+        time.sleep(.05)
+        u.mouse_event(2, 0, 0, 0, 0)
+        u.mouse_event(4, 0, 0, 0, 0)
+    for c in text:
+        key = 13 if c == "\n" else u.VkKeyScanW(ord(c)) & 255
+        u.keybd_event(key, 0, 0, 0)
+        u.keybd_event(key, 0, 2, 0)
+        time.sleep(.05)
 
 
 def main():
@@ -97,7 +114,7 @@ def main():
         engine.send(op="look", front=hwnd)
         time.sleep(2.5)
         run = functools.partial(engine.send, op="run", model=bb.MODEL, front=hwnd)
-        for name in only or ["draft", "follow", "steer", "pause", "late"]:
+        for name in only or ["draft", "follow", "steer", "pause", "late", "teach", "watch", "later", "memory", "sound"]:
             if name == "draft":  # typed at an easy pace, then Enter after a short and after a longer pause
                 for n, pause in ((137, .15), (142, .6), (155, 1.5)):
                     hwnd = page("crowd")
@@ -142,6 +159,71 @@ def main():
                 print(f"     stopped after {at - sent:.2f}s: {e['status']}", flush=True)
                 hwnd = page("crowd")
                 result("new task after a stop", run(text="Öğe 60'a tıkla", front=hwnd), engine, lambda: bb.seen("BASILDI 60"))
+            elif name == "teach":  # the user does it, Freefall points; then it takes over
+                page("chat")
+                sent, at, marks = run(text="Poyraz'a nasıl mesaj atacağımı adım adım göster, tıklamaları ben yapacağım"), None, []
+                typed = False
+                for turn in range(5):
+                    while (e := engine.until("step", "draw", "end")[1])["event"] == "draw" or not e.get("text", "").startswith("wait user"):
+                        if e["event"] == "draw" and e["verb"] != "clear":
+                            marks.append(str(e["args"].get("label") or e["args"].get("text")))
+                        elif e["event"] != "draw":
+                            print("     not a lesson:", e, flush=True)
+                            break
+                    print(f"     step {turn + 1} after {time.perf_counter() - sent:.2f}s: {marks[-1:]} at {e.get('at')}", flush=True)
+                    sent = time.perf_counter()
+                    write = not typed and "yaz" in str(marks[-1:]).lower()
+                    user(e.get("at"), "poyraz" if write else "")
+                    typed = typed or write
+                    time.sleep(.3)
+                    if sure := bb.seen("SOHBET Poyraz"):
+                        break
+                engine.until("step")
+                result("taught, then takes over", run(text="tamam gerisini sen yap, merhaba yaz"), engine,
+                       lambda: sure and bb.seen("MESAJ Poyraz", "merhaba"))
+            elif name == "watch":  # nothing is asked of the model while nothing happens
+                page("watch")
+                result("when it is ready, press", run(text="Rapor hazır olunca İndir düğmesine bas"), engine,
+                       lambda: bb.seen("BASILDI Hazır"))
+            elif name == "later":
+                hwnd = page("crowd")
+                result("in ten seconds", run(text="10 saniye sonra Öğe 60'a tıkla", front=hwnd), engine, lambda: bb.seen("BASILDI 60"))
+            elif name == "memory":
+                page("text")
+                result("a lasting wish", run(text="Bundan sonra bana hep kaptan diye hitap et"), engine, lambda: True)
+                time.sleep(5)  # a new process with the new rules
+                sent = run(text="Bu duyuruda toplantı ne zaman?")
+                while (e := engine.until("answer", "draw", "end")[1])["event"] == "draw" and "text" not in e["args"]:
+                    pass
+                said = e.get("text") or e.get("args", {}).get("text")
+                print("     said:", said, flush=True)
+                result("remembered in the next task", sent, engine, lambda: "aptan" in str(said))
+            elif name == "sound":  # what the PC plays, as English subtitles; then asked about
+                from bench_voice import speak
+                wav = os.path.join(tempfile.gettempdir(), "freefall-sound.wav")
+                speak("Yarınki toplantı saat üçte dördüncü katta. Raporu Zeynep hazırlayacak.", wav)
+                page("text")
+                result("subtitles on", run(text="bilgisayarda çalan Türkçe konuşmayı İngilizce altyazıyla göster"), engine, lambda: True)
+                time.sleep(3)
+                import winsound
+                played, shown = time.perf_counter(), []
+                winsound.PlaySound(wav, winsound.SND_FILENAME | winsound.SND_ASYNC)
+                while time.perf_counter() < played + 11:
+                    try:
+                        at, e = engine.events.get(timeout=.5)
+                    except queue.Empty:
+                        continue
+                    if e["event"] == "caption" and e["text"]:
+                        shown.append((round(at - played, 1), e["text"]))
+                print("     subtitles:", shown[:1], "...", shown[-1:], flush=True)
+                sent = run(text="konuşmada raporu kim hazırlayacakmış?")
+                while (e := engine.until("answer", "draw", "end")[1])["event"] == "draw" and "text" not in e["args"]:
+                    pass
+                said = str(e.get("text") or e.get("args", {}).get("text"))
+                print("     said:", said, flush=True)
+                result("asked about what was said", sent, engine, lambda: "Zeynep" in said and "meeting" in str(shown))
+                result("subtitles off", run(text="altyazıyı kapat"), engine, lambda: True)
+                os.remove(wav)
         print(f"{good}/{total}")
     finally:
         if engine:

@@ -128,6 +128,7 @@ def _key_vendor(spec: str) -> str | None:
         "openai-compatible",
         "whisper-local",
         "chatgpt",
+        "claude-cli",  # the user's Claude plan, through the Claude Code CLI
         "codex",
         "parakeet",
         "canary",

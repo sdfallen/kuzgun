@@ -195,12 +195,42 @@ class Caption : Window {
     }
 }
 
+/// Live subtitles, at the foot of the screen: they stay until the words stop.
+class Subtitles : Window {
+    readonly TextBlock words=new TextBlock{Foreground=Brushes.White,FontSize=21,FontWeight=FontWeights.SemiBold,LineHeight=29,
+        FontFamily=new FontFamily("Segoe UI Variable Display, Segoe UI"),TextAlignment=TextAlignment.Center,TextWrapping=TextWrapping.Wrap,MaxWidth=860};
+    DispatcherTimer expiry;
+    public Subtitles(){
+        Data.Glass(this); SizeToContent=SizeToContent.WidthAndHeight;
+        Content=new Border{Background=Data.Ink("#E0111113"),CornerRadius=new CornerRadius(14),Padding=new Thickness(20,8,20,10),Child=words};
+        SizeChanged+=(s,e)=>{
+            var area=SystemParameters.WorkArea;
+            Left=area.Left+(area.Width-ActualWidth)/2; Top=area.Bottom-ActualHeight-64;
+        };
+    }
+    public void Say(string text){
+        expiry?.Stop();
+        if(text==""){Fade(0);return;}
+        words.Text=text;
+        if(!IsVisible){Opacity=0;Show();}
+        Fade(1);
+        expiry=Data.Later(6000,()=>Fade(0));
+    }
+    void Fade(double to){
+        if(!IsVisible)return;
+        var fade=new DoubleAnimation(to,TimeSpan.FromMilliseconds(180));
+        fade.Completed+=(s,e)=>{if(Opacity==0)Hide();};
+        BeginAnimation(OpacityProperty,fade);
+    }
+}
+
 /// Marks the model draws on the screen (point, box, arrow, step, ink, text).
 class Overlay : Window {
     readonly Canvas marks=new Canvas();
     readonly Ripple ripple=new Ripple();
     public readonly AgentCursor Cursor=new AgentCursor();
     public readonly Caption Caption=new Caption();
+    public readonly Subtitles Subtitles=new Subtitles();
     double sx=1,sy=1;
     public Overlay() {
         Data.Glass(this);

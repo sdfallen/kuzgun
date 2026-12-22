@@ -25,8 +25,9 @@ static class Uia
     };
 
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "sound") { Sound.Run(); return; }
         SetProcessDpiAwarenessContext(new IntPtr(-4)); // per-monitor v2: physical pixels
         Console.OutputEncoding = new System.Text.UTF8Encoding(false);
         Console.InputEncoding = new System.Text.UTF8Encoding(false);

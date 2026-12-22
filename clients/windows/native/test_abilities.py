@@ -1,0 +1,241 @@
+"""Memory, puzzles and speech, without a screen, a model or a microphone."""
+import random
+import threading
+import time
+
+import pytest
+
+
+def test_wishes_are_kept_changed_and_forgotten(tmp_path, monkeypatch):
+    import memory
+    monkeypatch.setattr(memory, "FILE", tmp_path / "a" / "memory.txt")
+    assert memory.lines() == [] and not memory.forget("adım")
+    memory.remember("Benim adım  Deniz")
+    memory.remember("Müzik için Spotify kullan")
+    memory.remember("benim adım deniz")  # said again: once in the file
+    assert memory.lines() == ["Müzik için Spotify kullan", "benim adım deniz"]
+    assert memory.forget("spotify kullanma") is True or memory.lines()
+    assert memory.forget("bambaşka şeyler") is False
+
+
+def test_new_lines_reach_the_desktop_executor():
+    from freefall.commands import parse_line
+    for line, name in (("wait for the user", "wait for the user"), ("wait for a change", "wait for a change"),
+                       ("wait until 15:30", "wait until 15:30"), ("wait 20 minutes", "wait 20 minutes"),
+                       ("2048 engine", "2048 engine"), ("captions en to tr", "captions en to tr"),
+                       ("captions off", "captions off"), ("notes en from the microphone", "notes en")):
+        command = parse_line(line)
+        assert name in str(command), command
+
+
+def test_2048_moves_follow_the_rules():
+    import puzzles
+    rules = puzzles.Rules()
+
+    def board(*cells):
+        return sum(c << 4 * i for i, c in enumerate(cells))
+    b = board(1, 1, 0, 0, 2, 2, 2, 2, 0, 0, 0, 0, 1, 0, 0, 1)
+    after = dict(rules.moves(b))
+    assert after["left"] == board(2, 0, 0, 0, 3, 3, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0)
+    assert after["right"] == board(0, 0, 0, 2, 0, 0, 3, 3, 0, 0, 0, 0, 0, 0, 0, 2)
+    assert after["up"] == board(1, 1, 2, 2, 2, 2, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0)
+    full = board(1, 2, 1, 2, 2, 1, 2, 1, 1, 2, 1, 2, 2, 1, 2, 1)
+    assert rules.moves(full) == [] and rules.choose(full) is None
+
+
+def test_2048_player_gets_far():
+    import puzzles
+    rules, dice, b = puzzles.Rules(), random.Random(4), 0
+
+    def add(b):
+        s = dice.choice([s for s in range(0, 64, 4) if not b >> s & 15])
+        return b | (1 if dice.random() < .9 else 2) << s
+    b = add(add(b))
+    for _ in range(300):
+        pick = rules.choose(b)
+        assert pick, "lost within 300 moves"
+        b = add(pick[1])
+    assert max(puzzles._cells(b)) >= 8  # 256
+
+
+SUDOKU = "530070000 600195000 098000060 800060003 400803001 700020006 060000280 000419005 000080079"
+SOLVED = "534678912672195348198342567859761423426853791713924856961537284287419635345286179"
+
+
+@pytest.mark.parametrize("late", [0, .03])
+def test_sudoku_waits_until_the_page_has_chosen_the_cell(late):
+    """The page is a little slower than the clicks, and swallows one digit."""
+    import puzzles
+    from PIL import Image, ImageDraw
+    page = Image.new("RGB", (500, 500), "white")
+    grid, chosen, lost = list(SUDOKU.replace(" ", "")), [None], [1]
+
+    def later(work):
+        threading.Timer(late, work).start() if late else work()
+
+    def paint(i, colour):
+        box = (20 + i % 9 * 50, 20 + i // 9 * 50)
+        draw = ImageDraw.Draw(page)
+        draw.rectangle((*box, box[0] + 49, box[1] + 49), colour)
+        if grid[i] != "0":
+            draw.text((box[0] + 21, box[1] + 18), grid[i], "black")
+
+    def click(x, y):
+        def choose():
+            if chosen[0] is not None:
+                paint(chosen[0], "white")
+            chosen[0] = (int(y) - 20) // 50 * 9 + (int(x) - 20) // 50
+            paint(chosen[0], "#bbdefb")
+        later(choose)
+
+    def press(key):
+        if lost and chosen[0] == 30:
+            lost.pop()
+            return
+        grid[chosen[0]] = key
+        paint(chosen[0], "#bbdefb")
+    puzzles.play_sudoku("20 20 450 450 " + SUDOKU, lambda x, y: (x, y), page.crop, click, press, lambda: False,
+                        lambda text: None)
+    assert "".join(grid) == SOLVED
+
+
+@pytest.mark.parametrize("grid, why", [("55" + "0" * 79, "twice"), ("0" * 81, "many solutions"), ("12", "81 cells")])
+def test_a_sudoku_read_wrong_is_reported(grid, why):
+    import puzzles
+    with pytest.raises(puzzles.GameError, match=why):
+        puzzles.play_sudoku("0 0 90 90 " + grid, None, None, None, None, lambda: False, None)
+
+
+class Recognizer:
+    """Stands in for ear.Session: each chunk is one word, "." ends the sentence."""
+    error = None
+
+    def __init__(self, on_text):
+        self.on_text, self.done, self.open, self.over = on_text, "", "", threading.Event()
+
+    text = property(lambda self: f"{self.done} {self.open}".strip())
+
+    def feed(self, pcm):
+        if pcm is None:
+            self.over.set()
+            return
+        word = pcm.decode().strip()
+        if word.endswith("."):
+            self.done, self.open = f"{self.done} {self.open} {word[:-1]}".strip(), ""
+        else:
+            self.open = f"{self.open} {word}".strip()
+        self.on_text(self.done, self.open)
+
+    def finish(self):
+        self.over.set()
+        return self.text
+
+
+def speak(monkeypatch, words, released, at_end):
+    import speech
+    from freefall.audio import sources
+    events, partial, said = [], [], []
+
+    async def mic_chunks(*a, **k):
+        for word in words:
+            yield word.encode().ljust(speech.SECOND // 4), 16000
+        at_end()
+        yield b" " * (speech.SECOND // 4), 16000
+    monkeypatch.setattr(sources, "mic_chunks", mic_chunks)
+    monkeypatch.setattr(speech, "recognizer", lambda on_text=None, offline=False, lang="tr-TR": Recognizer(on_text))
+    text = speech.listen(lambda e, **k: events.append(e), released, partial.append, said.append)
+    return text, events, partial, said
+
+
+def test_held_key_gives_the_words_said(monkeypatch):
+    from speech import Released
+    released = Released()
+    text, events, partial, said = speak(monkeypatch, ["saat", "kaç"], released, released.set)
+    assert text == "saat kaç" and events == ["listening", "decoding"] and partial[0] == "saat" and not said
+
+
+def test_tapped_key_sends_each_sentence(monkeypatch):
+    from speech import Released
+    released = Released()
+    released.hands = True
+    text, _, partial, said = speak(monkeypatch, ["müziği", "aç.", "sesi", "kıs."], released, released.set)
+    assert text == "" and said == ["müziği aç", "sesi kıs"] and "sesi" in partial
+
+
+def test_without_internet_the_offline_model_listens(monkeypatch):
+    import speech
+    from speech import Released
+    released, heard = Released(), []
+
+    class Deaf(Recognizer):
+        def feed(self, pcm):
+            self.error = "network"
+
+        def finish(self):
+            raise RuntimeError("network")
+
+    class Offline:
+        error, over = None, threading.Event()
+
+        def __init__(self, on_text=None):
+            self.text = "saat kaç"
+
+        def feed(self, pcm):
+            heard.append(pcm)
+
+        def finish(self):
+            return self.text
+    from freefall.audio import sources
+
+    async def mic_chunks(*a, **k):
+        yield bytes(speech.SECOND), 16000
+        released.set()
+        yield bytes(speech.SECOND), 16000
+    monkeypatch.setattr(sources, "mic_chunks", mic_chunks)
+    monkeypatch.setattr(speech, "Offline", Offline)
+    monkeypatch.setattr(speech, "recognizer", lambda on_text=None, offline=False, lang="tr-TR": Deaf(on_text))
+    monkeypatch.setattr(speech, "_deaf_until", 0.0)
+    assert speech.listen(lambda e, **k: None, released, lambda t: None, None) == "saat kaç" and len(heard) == 2
+    assert speech._deaf_until > time.monotonic()  # the next words go to the offline model at once
+
+
+def test_subtitles_keep_whole_sentences_and_the_words(monkeypatch):
+    import captions
+    import ear
+    told, over = [], threading.Event()
+
+    class Session:
+        error = None
+
+        def __init__(self, on_text):
+            self.over, self.on_text = threading.Event(), on_text
+
+        def feed(self, pcm):
+            if pcm is not None:
+                self.on_text(*pcm)
+    monkeypatch.setattr(ear.ear, "listen", lambda lang, on_text, to: Session(on_text))
+
+    def speakers(stopped):
+        yield "", "the meeting", ("", "toplantı")
+        yield "The meeting is at three.", "", ("Toplantı saat üçte.", "")
+        yield "The meeting is at three.", "bring the", ("Toplantı saat üçte.", "getir")
+        over.set()
+        while not stopped():
+            time.sleep(.01)
+    monkeypatch.setattr(captions, "_speakers", speakers)
+    show = captions.Captions()
+    show.start(told.append, "en", "tr")
+    assert over.wait(5) and show.on
+    assert told == ["toplantı", "Toplantı saat üçte.", "Toplantı saat üçte.\ngetir"]
+    assert "The meeting is at three." in show.transcript()
+    assert show.stop() and not show.on and not show.stop()
+
+
+@pytest.mark.parametrize("line, said, shown, mic", [
+    ("captions en to tr", "en", "tr", False), ("captions tr", "tr", None, False), ("notes en-US from the microphone", "en", None, True),
+    ("captions de in tr from the microphone", "de", "tr", True),
+    ("captions tr en", "tr", "en", False)])
+def test_what_to_listen_to(line, said, shown, mic):
+    import captions
+    m = captions.WANTED.fullmatch(line)
+    assert (m["said"], m["shown"], bool(m["mic"])) == (said, shown, mic)

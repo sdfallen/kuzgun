@@ -40,11 +40,15 @@ MODEL = "claude-cli:claude-haiku-5-5"
 SAID = ("saat kaç", "ekranda hangi program açık", "yeni bir sekme aç, sonra hava durumunu ara")
 
 
+def speak(words, wav):
+    subprocess.run(["powershell", "-NoProfile", "-Command", SPEAK], env=dict(os.environ, SAY=words, WAV=wav), check=True)
+
+
 def main():
     engine = os.path.abspath(sys.argv[1])
     for n, words in enumerate(SAID):
         wav = os.path.join(tempfile.gettempdir(), f"freefall-voice-{n}.wav")
-        subprocess.run(["powershell", "-NoProfile", "-Command", SPEAK], env=dict(os.environ, SAY=words, WAV=wav), check=True)
+        speak(words, wav)
         length = os.path.getsize(wav) / 32000
         b = subprocess.Popen([os.path.join(engine, "python.exe"), "-I", "-B", "-u", "-c",
                               HOST.format(engine=engine, wav=wav)], cwd=engine,
@@ -62,6 +66,8 @@ def main():
             return dict(event="closed")
         send(op="warm", model=MODEL)
         until("warm")
+        send(op="look", voice=True)
+        time.sleep(4)
         t0 = time.perf_counter()
         send(op="mic")
         until("listening")
@@ -76,6 +82,16 @@ def main():
             e = until("end")
         print(f"said {words!r}\n  heard {text!r}; listening after {ready:.1f}s, text {heard:.1f}s after release, "
               f"end {time.perf_counter() - t0:.1f}s: {e.get('text', '') if n < 2 else '-'}", flush=True)
+        if n == 2 and e["event"] == "transcript":  # hands-free: a tap, then two sentences, each a request of its own
+            send(op="mic")
+            until("listening")
+            send(op="hands")
+            t0, told = time.perf_counter(), []
+            while len(told) < 1 and (e := until("transcript", "unheard"))["event"] == "transcript":
+                told.append((round(time.perf_counter() - t0, 1), e["text"]))
+            send(op="release")
+            e = until("unheard")
+            print(f"  hands-free: {told}, then closed: {e}", flush=True)
         b.stdin.close()
         b.wait(20)
         os.remove(wav)

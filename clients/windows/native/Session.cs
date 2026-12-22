@@ -57,6 +57,8 @@ partial class Desktop {
                 try{
                     var d=json.Deserialize<Map>(e.Data);
                     if(child==p)Event(d);
+                    else if(d.S("event")=="caption")overlay.Subtitles.Say(d.S("text")); // they outlast the task
+                    else if(p==spare&&hands&&d.S("event")!="checked")Event(d);
                     else if(child==null&&(p==spare||spare==null))Checked(d); // a waiting spare is silent, but for this
                 }
                 catch(Exception ex){Stop();Fail("Motor yanıtı okunamadı. "+ex.Message);}
@@ -83,7 +85,7 @@ partial class Desktop {
     }
     /// The composer opened or typing began: the waiting engine gets its model
     /// and the user's window ready, so Enter costs only the reply itself.
-    void Look(){if(spare!=null)Send(spare,new{op="look",front=before.ToInt64()});}
+    void Look(){if(spare!=null)Send(spare,new{op="look",front=before.ToInt64(),voice=voice&&!offline});}
     void DropSpare(){
         var old=spare;spare=null;
         try{if(old!=null&&!old.HasExited)old.Kill();}catch(Exception){}
@@ -106,7 +108,7 @@ partial class Desktop {
     }
     void Limit(Process p){
         timeout?.Stop();
-        timeout=Data.Later(op=="run"?3700000:op=="setup"?1900000:45000,()=>{
+        timeout=Data.Later(op=="run"?90000000:op=="setup"?1900000:45000,()=>{
             if(child==p){Stop();Fail("Zaman sınırı doldu.");}
         });
     }
@@ -123,6 +125,7 @@ partial class Desktop {
     /// The engine's process ended: the setup and account checks do, a task's only when it failed.
     void Finish(Process p){
         if(child!=p)return;
+        hands=false; // its microphone ended with it
         bool run=Over();
         if(!started&&!failed&&!quitting)Fail("Motor yanıt vermeden kapandı. Kurulum dosyalarını kontrol et.");
         p.Dispose();
@@ -134,13 +137,15 @@ partial class Desktop {
         bool run=op=="run";
         child=null;
         if(run){SetRunning(false);overlay.Cursor.Leave(Dock());}
-        Listening(false);Label("Hint").Text="Bilgisayarı kontrol et";Refresh();
+        if(!hands){Listening(false);Label("Hint").Text="Bilgisayarı kontrol et";}
+        Refresh();
         op=null;
         return run;
     }
     void Back(bool run){
         if(run&&composer.IsVisible){composer.Activate();Draft.Focus();}
         Prewarm();
+        if(hands&&spare!=null)Send(spare,new{op="context",before=Compose(""),front=before.ToInt64()});
         if(Draft.Text!="")Think(); // typed while the task was ending
     }
     // Claude Code on a PC without it ------------------------------------------
@@ -176,8 +181,12 @@ partial class Desktop {
         case "scroll": return "Kaydırıyor…";
         case "move": case "hover": return "İmleci taşıyor…";
         case "drag": return "Sürüklüyor…";
+        case "wait": return rest=="user"?"Sıra sende":rest.StartsWith("until ")?"Bekliyor  "+rest.Substring(6):"Bekliyor";
+        case "2048": return "2048 oynuyor  "+rest;
+        case "sudoku": return "Sudoku çözüyor  "+rest;
         case "chess": return "Satranç oynuyor  "+rest;
         case "read": return "Okuyor  "+rest;
+        case "captions": return rest=="off"?"Altyazıyı kapatıyor":"Altyazıyı açıyor";
         case "find": return "Araştırıyor  "+rest;
         case "open": return "Açıyor  "+rest.Trim('"');
         case "hold": case "release": return "Basılı tutuyor…";
@@ -213,15 +222,19 @@ partial class Desktop {
             break;
         case "listening":
             Listening(true);Heard("Dinleniyor…");break;
+        case "caption":
+            overlay.Subtitles.Say(text);break;
         case "partial":
             Heard("“"+text+"”");break;
         case "decoding":
             Listening(false);break;
         case "transcript":
-            started=true;Listening(false);Label("Hint").Text="Bilgisayarı kontrol et";
+            started=true;
+            if(!hands)Listening(false);
+            Label("Hint").Text=hands?"Dinleniyor…":"Bilgisayarı kontrol et";
             Submit(((Running?"":Draft.Text)+" "+text).Trim(),spoken:true);break; // letting go of the key sends it
         case "unheard":
-            started=true;Listening(false);
+            started=true;hands=false;Listening(false);Refresh();
             if(text!="")Notice(text,Warn,ms:3500);
             if(op=="mic")Idle();
             break;

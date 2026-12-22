@@ -179,6 +179,28 @@ partial class Desktop {
         Require(Chat().Contains("Freefall: Saat ")&&spare!=null&&spare.Id==engine,"spoken task answered by the same engine");
         HideNotice();ClearChat();await Task.Delay(300);
 
+        // The microphone tapped: it stays open, and every sentence is a request of its own.
+        await Until(()=>child==null&&spare!=null);
+        hands=true;Listening(true);
+        for(int i=0;i<2;i++){
+            Event(new Map{{"event","partial"},{"text","saat"}});
+            Event(new Map{{"event","transcript"},{"text","saat kaç"}});
+            Require(Running&&hands,"sentence "+(i+1)+" starts a task, the microphone stays open");
+            await Until(()=>child==null);
+        }
+        Require(Label("Hint").Text=="Dinleniyor…"&&Find<FrameworkElement>("Wave").IsVisible,"still listening after the tasks");
+        await Task.Delay(200);Shot("hands");
+        CloseMic();
+        Require(!hands&&!Find<FrameworkElement>("Wave").IsVisible&&Label("Hint").Text=="Bilgisayarı kontrol et","a second tap closes it");
+        HideNotice();ClearChat();
+
+        overlay.Subtitles.Say("Toplantı saat üçte başlıyor,\nlütfen geç kalmayın.");
+        await Task.Delay(400);
+        Require(overlay.Subtitles.IsVisible&&overlay.Subtitles.Opacity>.95,"subtitles");
+        ShotOf(overlay.Subtitles,"subtitles");
+        overlay.Subtitles.Say("");await Task.Delay(500);
+        Require(!overlay.Subtitles.IsVisible,"subtitles go away");
+
         if(args.Length<2||args[1]!="drive")return;
         // Live: the composer gives focus back to the test window, and the model types into it.
         int pid=int.Parse(args[0]);

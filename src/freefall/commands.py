@@ -369,10 +369,15 @@ def parse_line(
     if not s or s.startswith("#") or s.startswith("//"):
         return None
     # What the Windows app does through open, written without it.
-    if re.match(r"(contents of \S|find .+ on (this site|https?:)|search the web for \S)", s):
+    if re.match(r"(contents of \S|find .+ on (this site|https?:)|search the web for \S|wait (for|until) \S"
+                r"|wait \d+ ?(seconds?|minutes?|hours?)\b)", s):
         s = f'open "{s}"'
-    elif to := re.fullmatch(r'scroll to (".+")', s):
-        s = f'open "scroll to {to[1][1:-1]}"'
+    elif re.match(r"(2048 engine|sudoku \d|(captions|notes) (off|[a-z]{2})\b)", s):
+        s = f'open "{s}"'
+    elif mark := re.fullmatch(r'(box|circle|ellipse|highlight|label) "([^"]*)" (#?\d[\d ]*?)( [^\d ].*)?', s):
+        s = f'{mark[1]} {mark[3]}' + (mark[4] if '"' in (mark[4] or "") else f' "{mark[2]}"{mark[4] or ""}')  # the label came first
+    elif to := re.fullmatch(r'(scroll to|remember|forget) "(.+)"', s):
+        s = f'open "{to[1]} {to[2]}"'
     m = re.match(r"([A-Za-z_]+)\b(.*)$", s)
     if not m:
         return None
