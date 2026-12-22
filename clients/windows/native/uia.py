@@ -96,6 +96,7 @@ class Reader:
 
 
 reader = Reader()
+behind = 0  # the window the user came from: read while Freefall's own composer has the keyboard
 
 
 def warm() -> None:
@@ -112,14 +113,17 @@ def _clean(text) -> str:
     return " ".join(str(text or "").split())
 
 
+def front_is_ours() -> bool:
+    hwnd = winapps.foreground()
+    return bool(hwnd) and winapps._exe(winapps._pid(hwnd)).lower() == "freefall.exe"
+
+
 def _front() -> int | None:
     """The window to read: the app in front, not the desktop or Freefall."""
+    if front_is_ours():
+        return behind if behind and winapps.user32.IsWindowVisible(behind) else None
     hwnd = winapps.foreground()
-    if not hwnd or winapps.front_is_shell():
-        return None
-    if winapps._exe(winapps._pid(hwnd)).lower() == "freefall.exe":
-        return None
-    return hwnd
+    return None if not hwnd or winapps.front_is_shell() else hwnd
 
 
 def _to_frame(mapping: Mapping, x: int, y: int, w: int, h: int):
@@ -182,6 +186,12 @@ def read_table(mapping: Mapping, seq: int, task: str = "", early=None):
         return None
     return parse_table(dict(table=f"uia{reply['id']}", frame_seq=seq,
                             frame=[mapping.shot_w, mapping.shot_h], elements=els))
+
+
+def scroll_to(text: str, hwnd: int | None = None) -> dict:
+    """{"rect": ...} once `text` of the window in front has been scrolled into view."""
+    hwnd = hwnd or _front()
+    return (reader.ask(f"goto {hwnd} {' '.join(text.split())}", 3) or {}) if hwnd else {}
 
 
 def still_there(el: dict, gx: float, gy: float) -> bool:

@@ -368,6 +368,11 @@ def parse_line(
     s = _clean(line)
     if not s or s.startswith("#") or s.startswith("//"):
         return None
+    # What the Windows app does through open, written without it.
+    if re.match(r"(contents of \S|find .+ on (this site|https?:)|search the web for \S)", s):
+        s = f'open "{s}"'
+    elif to := re.fullmatch(r'scroll to (".+")', s):
+        s = f'open "scroll to {to[1][1:-1]}"'
     m = re.match(r"([A-Za-z_]+)\b(.*)$", s)
     if not m:
         return None

@@ -35,12 +35,6 @@ function q($c,$p){@(Get-CimInstance $c | Select-Object $p)}
    uefi=(Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control).PEFirmwareType
    secure=(Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State).UEFISecureBootEnabled
 } | ConvertTo-Json -Depth 4 -Compress"""
-LOAD = r"""
-$ErrorActionPreference='SilentlyContinue'
-[Console]::OutputEncoding=[Text.Encoding]::UTF8
-$cpu=(Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average
-$top=Get-Process | Group-Object ProcessName | ForEach-Object {[pscustomobject]@{n=$_.Name;m=[int](($_.Group|Measure-Object WorkingSet64 -Sum).Sum/1MB)}} | Sort-Object m -Descending | Select-Object -First 8
-@{cpu=$cpu; top=@($top)} | ConvertTo-Json -Depth 3 -Compress"""
 _lock = threading.Lock()
 
 
@@ -66,6 +60,41 @@ def parts() -> dict:
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(found, f, ensure_ascii=False)
         return found
+
+
+class _Entry(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_ulong), ("usage", ctypes.c_ulong), ("pid", ctypes.c_ulong), ("heap", ctypes.c_size_t),
+                ("module", ctypes.c_ulong), ("threads", ctypes.c_ulong), ("parent", ctypes.c_ulong),
+                ("base", ctypes.c_long), ("flags", ctypes.c_ulong), ("exe", ctypes.c_wchar * 260)]
+
+
+class _Used(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_ulong), ("faults", ctypes.c_ulong)] + [
+        (n, ctypes.c_size_t) for n in ("peak", "working", "a", "b", "c", "d", "page", "ppage")]
+
+
+def load() -> dict:
+    """How busy the processor is over a quarter second, and what holds the most memory."""
+    k = ctypes.WinDLL("kernel32")
+    k.CreateToolhelp32Snapshot.restype = k.OpenProcess.restype = ctypes.c_void_p
+    times = [[ctypes.c_ulonglong() for _ in range(3)] for _ in range(2)]
+    k.GetSystemTimes(*map(ctypes.byref, times[0]))
+    snap, entry, held = ctypes.c_void_p(k.CreateToolhelp32Snapshot(2, 0)), _Entry(size=ctypes.sizeof(_Entry)), {}
+    more = k.Process32FirstW(snap, ctypes.byref(entry))
+    while more:
+        if h := k.OpenProcess(0x1000, False, entry.pid):  # QUERY_LIMITED_INFORMATION
+            used = _Used(size=ctypes.sizeof(_Used))
+            if k.K32GetProcessMemoryInfo(ctypes.c_void_p(h), ctypes.byref(used), used.size):
+                name = entry.exe.removesuffix(".exe")
+                held[name] = held.get(name, 0) + used.working
+            k.CloseHandle(ctypes.c_void_p(h))
+        more = k.Process32NextW(snap, ctypes.byref(entry))
+    k.CloseHandle(snap)
+    time.sleep(.25)
+    k.GetSystemTimes(*map(ctypes.byref, times[1]))
+    idle, kernel, user = (b.value - a.value for a, b in zip(*times))  # kernel time holds the idle time
+    top = sorted(held.items(), key=lambda p: -p[1])[:8]
+    return {"cpu": round(100 * (1 - idle / max(1, kernel + user))), "top": [{"n": n, "m": m >> 20} for n, m in top]}
 
 
 def warm() -> None:
@@ -133,12 +162,6 @@ def now(load: dict) -> list[str]:
 
 
 def facts() -> str:
-    load = {}
-    thread = threading.Thread(target=lambda: load.update(_quiet(lambda: _ask(LOAD))), daemon=True)
-    thread.start()
-    lines = describe(_quiet(parts))
-    thread.join(6)
-    return "\n".join(["This computer", *lines, *now(load),
+    return "\n".join(["This computer", *describe(_quiet(parts)), *now(_quiet(load)),
                       "These lines say what the PC has. Whether a part fits, what is the most it takes, what it can run or "
-                      "whether something is supported is not here: search with the model's name above (for its hardware: "
-                      "add \"hardware maintenance manual pdf\"; for software: the software's requirements) and read it."])
+                      "whether something is supported is not here: search the web for the model's name above and that question."])

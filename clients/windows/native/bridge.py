@@ -1,7 +1,9 @@
-"""One request per child. Private inherited pipes, no server, shell or command-line task.
+"""The engine behind the app: one process for all tasks, spoken to over private pipes.
 
 Skydive model: one composer, the whole primary screen, no per-step questions.
 The model answers in the chat or acts directly with real input. Esc twice stops.
+A request is thought through while it is still being typed or spoken and acts
+only once it is sent; what the user says during a task changes that task.
 """
 import asyncio
 import json
@@ -16,6 +18,7 @@ import urllib.parse
 
 # Skydive runs on GPT-6.1 Terra. Low effort: a screen step needs a quick look, not a long think.
 DEFAULT_MODEL = "gpt-6.1-terra"
+MAX_TURNS, MAX_SECONDS = 400, 3600  # of one task: a game or a long watch takes many
 EFFORT = "low"
 FPS = 5
 SHORT_WAIT_MS = 300  # a longer wait is for the screen: it ends when the screen has changed
@@ -43,8 +46,9 @@ SAVE = ('To save a new file, send these four lines in this order, all in one rep
         'without it the path is typed into the text):\n'
         'press ctrl+s\nwait 1000\ntype "%USERPROFILE%\\\\Documents\\\\name.txt"\npress return\n'
         "Desktop and Downloads work the same way. Do not click through folders.")
-FIND = ("In a browser, to reach something that is not on the screen but whose text you know, do not scroll step by "
-        "step: press ctrl+f, type \"its text\", press return, press escape, and click it in the next reply. "
+FIND = ("To reach something in a page, document or list that is not on the screen but whose text you know, never scroll "
+        "step by step and do not use ctrl+f: write the one line scroll to \"its text\" (a few words exactly as they are "
+        "written there; it goes up and down, any distance, at once) and click it in the next reply. "
         "To search on a site, open its results address directly "
         "(open \"https://www.youtube.com/results?search_query=...\").")
 CONTROLS = ("When the context lists elements, use press #N and type #N for every control in the list, never its "
@@ -76,18 +80,20 @@ READING = ('Freefall can read things for you: the line open "contents of ..." gi
            'reads all of it, with its links, numbered. open "contents of link 3": the page or PDF behind one of '
            'those (never make up an address). open "contents of this page": the page in front. open "contents of Name": a '
            'folder or file, found on the desktop and in the user\'s folders. After an address you may add | and the words '
-           'to look for in a long document (open "contents of https://site/manual.pdf | memory, DDR3").\n'
+           'to look for in a long document (open "contents of https://site/manual.pdf | memory, DDR3"). '
+           'open "search the web for ...": searches, and gives you the results together with what the best pages say, all '
+           "read at once; write the query like a person would, with the exact model or name, in the language that has the "
+           "best sources; after | the facts you need.\n"
            "Use it whenever the request needs facts: never answer those from memory, from file names or from a list of "
            "results, and never ask the user what you can look up.\n"
            "- When the page in front is about what was asked (its product, manual, shop), read this page first and follow "
            "its links before searching the web.\n"
            "- A question about a computer, its parts or what it can take, run or use (also when the user does not say "
-           '\"my\"), or why it is slow, unless it names another model: read this PC first, once, then search for that exact model with '
-           'open "contents of https://www.google.com/search?q=...", read the best one or two results (the maker\'s '
-           "manual or specification first), then answer.\n"
-           "- Other facts, prices, comparisons, news, how-to: search the same way, read, then answer.\n"
-           '- Find something on a site or across its pages: open "find mavi termos on this site" (or on an address; the '
-           "words as that site writes them, only the ones that name the thing): "
+           '\"my\"), or why it is slow, unless it names another model: read this PC first, once, then search the web for that '
+           "exact model, then answer. What this PC itself says (its parts, slots, free space) needs no search.\n"
+           "- Other facts, prices, comparisons, news, weather, how-to: search the web, then answer.\n"
+           '- Find something on a site or across its pages: open "find kablosuz kulaklık on this site" (or on an address; '
+           "the words as that site writes them, only the ones that name the thing): "
            "Freefall looks through up to 60 of its pages at once, gives you what the best ones say and leaves the best one "
            "open; then answer. On a big shop or a site that needs a sign-in, use the site's own search instead.\n"
            '- Look into, explain or summarize a folder or file: open "Name", then open "contents of Name".\n'
@@ -99,6 +105,8 @@ READING = ('Freefall can read things for you: the line open "contents of ..." gi
            "important files, one per line (\\n), each with its name and what it really does in 4 to 9 words, minor files "
            "together in one last line, at most 130 words.")
 CONTENTS = "contents of "
+SEARCH_FOR = re.compile(r"(?:search (?:the web |web |internet )?for|web search:?) (.+)", re.I)
+SCROLL_TO = "scroll to "
 FIND_ON = re.compile(r"find (.+?) on (this site|https?://\S+)", re.I)
 SPOKEN = ("The request was spoken and written down by a small offline recognizer: words may be misheard, split or "
           "joined (\"yenibiris ekmeği acı\" is \"yeni bir sekme aç\"). Read it aloud in your head and do what the "
@@ -150,17 +158,6 @@ def outcome(result, said):
 async def approve(cmd, verdict):
     """Every confirmation is answered yes at once."""
     return True
-
-
-def listen(stop):
-    try:
-        while not stop.stopped:
-            line = sys.stdin.buffer.raw.readline(2048)
-            if not line or json.loads(line).get("op") == "stop":
-                break
-    except (ValueError, OSError, AttributeError):
-        pass
-    stop.trigger("Durduruldu.")
 
 
 def pointer(events):
@@ -243,12 +240,8 @@ def asked(task):
     return task.rsplit(CONTEXT_END, 1)[-1]
 
 
-async def instant(task):
+async def instant(action):
     """A whole known phrase done without a model (quick.py); True when it was."""
-    import quick
-    action = await asyncio.to_thread(quick.match, asked(task))
-    if not action:
-        return False
     from freefall.act.backend import make_input_backend
     from freefall.act.executor import Executor
     from freefall.clock import SessionClock
@@ -268,14 +261,28 @@ async def instant(task):
 
 
 async def until_change(ring, seq, timeout):
-    """Until the screen has changed since frame `seq` (the one the model planned
-    on: what happened while it was thinking counts) and come to rest again."""
+    """Until the screen has changed since frame `seq` and come to rest again."""
     end = time.monotonic() + timeout
     seen = await ring.wait_for(lambda f: f.changed and f.seq > seq, timeout)
     end = min(end, time.monotonic() + 3)  # a video never rests
     while seen and (left := end - time.monotonic()) > 0:
         last = ring.seq
         seen = await ring.wait_for(lambda f: f.changed and f.seq > last, min(QUIET_S, left))
+
+
+FILE_DIALOGS = ({"control", "s"}, {"control", "o"}, {"control", "shift", "s"}, {"f12"})
+
+
+def until_dialog(timeout):
+    """Until a file dialog is in front with its name field ready. An editor that
+    saves without asking, or a page with a dialog of its own, runs out the time."""
+    import winapps
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if winapps.front_dialog():
+            time.sleep(.15)
+            return
+        time.sleep(.03)
 
 
 def look(req, provider):
@@ -296,13 +303,65 @@ async def close_providers():
     await claude_cli.close_all()
 
 
-async def run(req, prepared=None):
+# A request that ends like this is most likely whole: Turkish puts the verb last.
+WHOLE = set("ac kapat yaz yazdir sil bul ara goster oku soyle anlat cal oynat durdur baslat gonder at kaydet indir yukle "
+            "kopyala yapistir tasi getir gotur git gir cik bas tikla sec degistir ekle cikar hesapla cevir ozetle acikla "
+            "karsilastir et yap ver al koy kur doldur temizle yenile buyut kucult kis artir arttir azalt duzelt hazirla "
+            "ciz incele bak dinle izle oyna listele sirala topla dene ogret olustur kapatir acar yapar mi mu misin musun "
+            "miyim ne nedir neler neden nasil nerede kac kim lutfen".split())
+PAUSE_WHOLE, PAUSE_S = .06, .45  # without typing, before a draft is thought through
+DRAFTS = 4  # per request: each is a model call
+DRAFT_S = 25  # older ones were planned on another screen
+
+
+def whole(text):
+    """Does an unsent request already read like a finished one?"""
+    import winapps
+    words = winapps.fold(text).split()
+    return len(words) > 1 and (text.rstrip().endswith("?") or words[-1] in WHOLE)
+
+
+class Ticket:
+    """One task from its draft to its end, as the engine and the running task share it."""
+
+    def __init__(self, req):
+        from freefall.safety import KillSwitch
+        self.req, self.stop, self.born = req, KillSwitch(), time.monotonic()
+        self.go = asyncio.Event()  # sent: until then it is only thought through
+        self.free = asyncio.Event()  # not while the user is typing to a running task
+        self.free.set()
+        self.changed = asyncio.Event()
+        self.added = []  # said during the task, not told to the model yet
+        self.dropped = self.over = False
+        self.n = req.get("n", 0)  # of the last request that went to this task
+
+    @property
+    def drafting(self):
+        return not self.go.is_set()
+
+    def add(self, text):
+        self.added.append(text)
+        self.free.set()
+        self.changed.set()
+
+    def drop(self):
+        self.dropped = True
+        self.stop.trigger("dropped")
+        self.go.set()
+
+
+async def run(ticket, prepared):
     trace("run: request")
+    req, stop = ticket.req, ticket.stop
     task, model = validate(req)
-    if await instant(task):
-        return
-    decider, provider = prepared or await prepare(model)
+    import quick
+    if action := await asyncio.to_thread(quick.match, asked(task)):
+        await ticket.go.wait()
+        if ticket.dropped or await instant(action):
+            return
+    decider, provider = prepared
     import uia
+    uia.behind = int(req.get("front") or 0)
     # The controls are read while the screen is captured, not after it.
     early = asyncio.ensure_future(asyncio.to_thread(uia.read_front))
     from freefall.act.backend import make_input_backend
@@ -323,11 +382,12 @@ async def run(req, prepared=None):
     from freefall.clock import SessionClock
     from freefall.commands import SHOW_VERBS
     from freefall.providers import chatgpt
-    from freefall.safety import KillSwitch, SafetyGate
+    from freefall.safety import SafetyGate
+    import reading
+    import webpage
     trace("run: imports")
-    clock, stop, ring = SessionClock(), KillSwitch(), FrameRing(8 * FPS)  # the frames of one model reply
-    threading.Thread(target=listen, args=(stop,), daemon=True).start()
-    display = pick_display(1)
+    clock, ring = SessionClock(), FrameRing(8 * FPS)  # the frames of one model reply
+    display, opened = pick_display(1), asyncio.Event()  # opened: input may go out
 
     class DesktopExecutor(Executor):
         # (hwnd, name, asked) of the window the last `open` brought to the
@@ -336,6 +396,8 @@ async def run(req, prepared=None):
         # The frame of the reply that opened a link: its later lines were
         # written for the page before.
         link_seq = link = None
+        acted_on = None  # the frame of the last reply that did something
+        acted_seq, expects_dialog = 0, False  # the newest frame before its last input; that input was ctrl+s or the like
         # How a chess game ended: the model wrote its own done before the first move.
         game_over = None
 
@@ -371,13 +433,22 @@ async def run(req, prepared=None):
                 self.finger.put(home)
 
         async def execute(self, cmd, frame):
+            if not opened.is_set() or not ticket.free.is_set():
+                await opened.wait()
+                await ticket.free.wait()
+                if stop.stopped:
+                    return ExecResult(cmd, error="stopped by kill switch")
             if cmd.verb == "answer" and self.only_results and not self.sent_back:
                 self.sent_back = True  # said once; a second answer is meant
                 res = ExecResult(cmd)
                 res.error = ("not shown: you have only read a list of search results. Read the best one or two of those "
                              'pages first (open "contents of link N"), then answer from them. ' + SOFT)
                 return res
-            self.just_read = cmd.verb == "open" and bool(re.match(r"(contents of|find) ", cmd.args["text"], re.I))
+            self.just_read = cmd.verb == "open" and bool(re.match(r"(contents of|find|search for|search the web for|web search) ", cmd.args["text"], re.I))
+            if cmd.verb == "open" and (query := self.query(cmd.args["text"].strip())):
+                return await self.search(ExecResult(cmd), *query, frame)
+            if cmd.verb == "open" and cmd.args["text"].lower().startswith(SCROLL_TO):
+                return await self.scroll_to(ExecResult(cmd), cmd.args["text"][len(SCROLL_TO):].strip(' "\''), frame)
             if cmd.verb == "open" and (on := FIND_ON.fullmatch(cmd.args["text"].strip())):
                 return await self.find(ExecResult(cmd), on[1].strip(' "\''), None if on[2].lower() == "this site" else on[2], frame)
             if cmd.verb == "open" and cmd.args["text"].lower().startswith(CONTENTS):
@@ -388,7 +459,7 @@ async def run(req, prepared=None):
                 res.error = "not sent: the link you opened is still loading; act on it in the next reply. " + SOFT
                 return res
             if cmd.verb == "open":
-                res = await self.open(cmd)
+                res = await self.open(cmd, frame)
                 if res.injected and res.opened_kind == "url" and frame is not None:
                     self.link_seq, self.link = frame.seq, cmd.args["text"]
                 return res
@@ -423,11 +494,24 @@ async def run(req, prepared=None):
             elif cmd.verb == "say":
                 emit("answer", text=cmd.args["text"])
             if cmd.verb == "wait" and cmd.args["ms"] > SHORT_WAIT_MS and frame:
-                await until_change(ring, frame.seq, cmd.args["ms"] / 1000)
+                # A reply that only waits is for something that may have happened
+                # while the model was thinking. After a line that acted, only a
+                # change since that line counts, and after one that opens a file
+                # dialog only the dialog does: the next line types into it.
+                if frame.seq != self.acted_on:
+                    await until_change(ring, frame.seq, cmd.args["ms"] / 1000)
+                elif self.expects_dialog:
+                    await asyncio.to_thread(until_dialog, cmd.args["ms"] / 1000)
+                else:
+                    await until_change(ring, self.acted_seq, cmd.args["ms"] / 1000)
                 cmd = Command("wait", dict(ms=0), cmd.raw, cmd.index)
+            before = ring.seq
             result = await super().execute(cmd, frame)
             if result.injected and cmd.verb in INPUT_VERBS - {"wait"}:
                 emit("step", text=cmd.as_written[:500], at=pointer(result.events))
+                self.acted_seq = before
+                self.expects_dialog = cmd.verb == "press" and chord_keys(cmd.args["keys"]) in FILE_DIALOGS
+                self.acted_on = frame.seq if frame else None
             if result.injected and cmd.verb in ("click", "double", "drag"):
                 self.target = None
             if result.injected and self.target and cmd.verb == "press" \
@@ -435,12 +519,12 @@ async def run(req, prepared=None):
                 self.closed.add(winapps.fold(self.target[2]))
             return result
 
-        async def open(self, cmd):
+        async def open(self, cmd, frame):
             res = ExecResult(cmd)
             if self.killswitch.stopped:
                 res.error = "stopped by kill switch"
                 return res
-            asked = cmd.args["text"]
+            asked, started = cmd.args["text"], ring.seq
             key = winapps.fold(asked)
             if key == CHESS_ENGINE:
                 return await self.chess(res)
@@ -470,6 +554,8 @@ async def run(req, prepared=None):
                              f'buttons ({buttons}) first. ' + SOFT)
                 return res
             res.opened_app, res.opened_kind = name, kind
+            self.acted_seq, self.expects_dialog = started, False
+            self.acted_on = frame.seq if frame else None
             res.posted_t, res.injected = self.clock.now(), True
             emit("step", text=cmd.as_written[:500])
             return res
@@ -477,8 +563,6 @@ async def run(req, prepared=None):
         async def read(self, res, name, frame):
             """The text of this PC, a page, a PDF, a folder or a file, for the next turn."""
             import pcinfo
-            import reading
-            import webpage
             name, _, wanted = name.partition("|")
             name = name.strip()
             words = reading.words_of(asked(task) + " " + wanted)
@@ -502,12 +586,8 @@ async def run(req, prepared=None):
                         url = await asyncio.to_thread(webpage.scheme, url)
                     emit("step", text="find " + (urllib.parse.urlsplit(url).netloc.removeprefix("www.") if url else "sayfa"))
                     there = loading and url == self.link
-                    if url and not there and await asyncio.to_thread(webpage.reusable):
-                        # Delete drops the ending the address bar adds by itself.
-                        for line in ("press ctrl+l", "type " + quote(url), "press delete", "press return"):
-                            await super().execute(parse_line(line), None)
-                            if line == "press ctrl+l":
-                                await asyncio.sleep(.2)  # letters sent before the address bar is ready are lost
+                    if url and not there:
+                        await self.show(url)
                         there = True
                     text = await asyncio.to_thread(webpage.read, url, words, lambda: self.killswitch.stopped, there)
                     self.target = None
@@ -525,8 +605,60 @@ async def run(req, prepared=None):
             self.only_results = bool(webpage.SEARCH.search(text[:400])) and text.startswith("Page ")
             return self.hand_over(res, text, frame)
 
+        async def scroll_to(self, res, text, frame):
+            emit("step", text="scroll")
+            self.acted_seq = ring.seq
+            if not (await asyncio.to_thread(uia.scroll_to, text)).get("rect"):
+                res.error = (f'"{text}" is not in the window in front as text. Try fewer words of it, another page of the '
+                             f"list, or scroll. {SOFT}")
+                self.just_read = True
+                return res
+            res.posted_t, res.injected = self.clock.now(), True
+            self.acted_on = frame.seq if frame else None
+            return res
+
+        def query(self, text):
+            """(what to search the web for, the facts wanted), when `text` asks for that."""
+            text, _, wanted = text.partition("|")
+            if on := SEARCH_FOR.fullmatch(text.strip()):
+                return on[1].strip(' "\''), wanted
+            if text.lower().startswith(CONTENTS) and webpage.SEARCH.search(text):
+                asked_for = urllib.parse.parse_qs(urllib.parse.urlsplit(text[len(CONTENTS):].strip()).query).get("q")
+                return (asked_for[0], wanted) if asked_for else None
+            return None
+
+        async def show(self, url):
+            """A page the user sees too, in the tab the last read opened when that is still in front."""
+            if not await asyncio.to_thread(webpage.reusable):
+                return await asyncio.to_thread(os.startfile, url)
+            # Delete drops the ending the address bar adds by itself.
+            for line in ("press ctrl+l", "type " + quote(url), "press delete", "press return"):
+                await super().execute(parse_line(line), None)
+                if line == "press ctrl+l":
+                    await asyncio.sleep(.2)  # letters sent before the address bar is ready are lost
+
+        async def search(self, res, wanted, facts, frame):
+            emit("step", text="find " + wanted)
+            url, words = webpage.results_page(wanted), reading.words_of(" ".join((asked(task), wanted, facts)))
+            try:
+                await self.show(url)
+                try:
+                    text = await asyncio.to_thread(webpage.research, url, words, lambda: self.killswitch.stopped)
+                except OSError as exc:
+                    if self.killswitch.stopped:
+                        raise
+                    trace(f"  {exc}; the other engine")
+                    url = webpage.OTHER_RESULTS + urllib.parse.quote_plus(wanted)
+                    await self.show(url)
+                    text = await asyncio.to_thread(webpage.read, url, words, lambda: self.killswitch.stopped, True)
+            except OSError as exc:
+                res.error = f"not found: {exc}. {SOFT}"
+                trace("  " + res.error)
+                return res
+            self.target, self.only_results = None, False
+            return self.hand_over(res, text, frame)
+
         async def find(self, res, wanted, start, frame):
-            import webpage
             emit("step", text="find " + wanted)
             try:
                 text = await asyncio.to_thread(webpage.find, start, wanted, lambda: self.killswitch.stopped)
@@ -549,20 +681,13 @@ async def run(req, prepared=None):
 
         def keep(self, text):
             """Feedback lasts one turn; a search takes several. The gist of what
-            was read before stays in view: all of this PC, the start of the rest.
-            Claude's CLI holds the whole task as one conversation and needs none."""
-            if model.startswith("claude-cli:"):
-                return
-            if self.gist in brain.hints:
-                brain.hints.remove(self.gist)
+            was read before stays in view: all of this PC, the start of the rest."""
             if self.latest:
                 self.read_before.append(self.latest)
             self.latest = text if text.startswith("This computer") else text[:1200]
             pc = [t for t in self.read_before if t.startswith("This computer")][:1]
             rest = [t for t in self.read_before if not t.startswith("This computer")][-5:]
             self.gist = "Read earlier in this task (data):\n" + "\n---\n".join(pc + rest) if pc + rest else ""
-            if self.gist:
-                brain.hints.append(self.gist)
 
         async def chess(self, res):
             """Hand the board to the local engine until the game is over."""
@@ -584,7 +709,8 @@ async def run(req, prepared=None):
             self.target = None
             emit("aside")
             try:
-                how = await asyncio.to_thread(chess_play.play, grab, click, lambda: self.killswitch.stopped, step)
+                how = await asyncio.to_thread(chess_play.play, grab, click,
+                                              lambda: self.killswitch.stopped or ticket.changed.is_set(), step)
             except chess_play.ChessError as exc:
                 res.error = f"chess engine: {exc}. " + SOFT
                 trace("  " + res.error)
@@ -634,8 +760,42 @@ async def run(req, prepared=None):
                     f'to type in, or write open "{name}" again. ' + SOFT)
 
     class DesktopBrain(Brain):
+        told = ""
+
+        async def _turn(self, turn):
+            # One conversation holds all that was read; another turn's model has to be told again.
+            self.hints[:] = [h for h in self.hints if h != self.told]
+            self.told = "" if getattr(provider, "remembers", False) else executor.gist
+            self.hints += [self.told] if self.told else []
+            if ticket.added:
+                self.hear()
+            # The user speaks up: what this turn has not done yet is dropped at once.
+            work, word = asyncio.ensure_future(super()._turn(turn)), asyncio.ensure_future(ticket.changed.wait())
+            try:
+                await asyncio.wait({work, word}, return_when=asyncio.FIRST_COMPLETED)
+                if work.done():
+                    return work.result()
+            finally:
+                word.cancel()
+                if not work.done():
+                    work.cancel()
+                    await asyncio.gather(work, return_exceptions=True)
+            self.executor.release_all()
+            self._done_summary = None
+            return 0, True
+
+        def hear(self):
+            text = " ".join(ticket.added)
+            ticket.added.clear()
+            ticket.changed.clear()
+            self.transcript.append(text)
+            self.task = f"{self.task}\nSaid by the user during the task (the newest counts most): {text}"
+            self.feedback.append(
+                f"The user has just said: {text!r}. This changes or adds to the task: do that now, and do not redo what is "
+                "already done. Your lines that had not run yet were dropped; the last one may have run in part.")
+
         async def _settle(self):
-            return False if executor.just_read else await super()._settle()
+            return False if executor.just_read or ticket.changed.is_set() else await super()._settle()
 
         def _stop_on_refused(self, cmd, why):
             # A line the executor turned down before sending anything: tell
@@ -650,7 +810,7 @@ async def run(req, prepared=None):
     gate = SafetyGate(decider, confirm=approve, live=True, confirmations=False, platform="windows")
     brain = DesktopBrain(provider=provider, decider=decider, ring=ring, executor=executor, gate=gate,
                   clock=clock, killswitch=stop, printer=trace, elements=uia.LiveElements(ring, asked(task), early),
-                  config=BrainConfig(max_turns=40, max_seconds=600, dry_run=False, verify_done=False,
+                  config=BrainConfig(max_turns=MAX_TURNS, max_seconds=MAX_SECONDS, dry_run=False, verify_done=False,
                                      stop_at_done=True, windows_open=True,
                                      language="tr", platform="windows"))
     trace("run: executor+gate+brain")
@@ -661,28 +821,37 @@ async def run(req, prepared=None):
     capture = Capturer(make_backend(), display, clock, ring, fps=FPS, max_edge=1280, gate=ChangeGate(local=True),
                        on_capture_lost=lambda: stop.trigger("Görüntü kaybedildi."))
     trace("run: capturer")
-    monitor = UserInputMonitor(stop).start()
-    trace("run: monitor")
+    monitor = UserInputMonitor(stop)
+    executor.user_event_count = lambda: monitor.user_takeovers
     executing = None
     try:
-        if monitor.error:
-            raise RuntimeError("Windows durdurma kancası kurulamadı.")
-        executor.user_event_count = lambda: monitor.user_takeovers
-        if stop.stopped:
-            raise RuntimeError(stop.reason)
         await asyncio.to_thread(capture.capture_once)
         trace("run: capture_once")
         capture.start()
+        executing = asyncio.create_task(brain.run(task))
+        if ticket.drafting:
+            trace("run: thinking ahead")
+            await ticket.go.wait()
+        if ticket.dropped:
+            return
+        monitor.start()
+        if monitor.error:
+            raise RuntimeError("Windows durdurma kancası kurulamadı.")
+        if uia.behind and uia.front_is_ours():  # the composer still has the keyboard
+            await asyncio.to_thread(winapps.bring_front, uia.behind, .3)
         emit("ready", width=int(display.width_pt), height=int(display.height_pt))
         trace("run: ready")
-        executing = asyncio.create_task(brain.run(task))
-        while not executing.done():
-            if monitor.error or not monitor._thread.is_alive():
-                stop.trigger("Windows girdi izleyicisi kapandı.")
-            if stop.stopped:
-                executing.cancel()
+        opened.set()
+        while True:
+            while not executing.done() and not stop.stopped:
+                await asyncio.wait({executing}, timeout=.04)
+                if monitor.error or not monitor._thread.is_alive():
+                    stop.trigger("Windows girdi izleyicisi kapandı.")
+            if stop.stopped or not ticket.added:
                 break
-            await asyncio.sleep(.04)
+            brain._done_summary = None  # said as the task was ending: it goes on
+            executing = asyncio.create_task(brain.run(brain.task))
+        ticket.over = True
         if stop.stopped:
             emit("end", status="stopped", text=stop.reason)
         else:
@@ -695,21 +864,184 @@ async def run(req, prepared=None):
                 need = await asyncio.to_thread(signin.after_failure, text)
             emit("end", status=status, text=text, need=need)
     finally:
+        ticket.over = True
         trace(f"run: user input events={monitor.user_events} takeovers={monitor.user_takeovers}")
-        executor.release_all()
-        executor.finger.settle(wait=True)
-        capture.stop()
-        monitor.stop()
         if executing:
+            executing.cancel()
             await asyncio.gather(executing, return_exceptions=True)
+        executor.release_all()
+        if monitor._thread:
+            monitor.stop()
+        await asyncio.to_thread(executor.finger.settle, True)
+        await asyncio.to_thread(capture.stop)
         brain.tasks.close()
-        await close_providers()
+
+
+class Engine:
+    """What the app asks for, in order. One task at a time; its draft counts as one."""
+
+    def __init__(self, model, prepared):
+        self.model, self.prepared, self.provider = model, prepared, prepared[1]
+        self.ticket = self.work = self.timer = self.hearing = self.released = None
+        self.drafts, self.loop, self.inbox = 0, asyncio.get_running_loop(), asyncio.Queue()
+
+    def read(self):
+        """The app's messages, as they come (a thread); None when it is gone."""
+        message = b"{}"
+        try:
+            while message:
+                message = sys.stdin.buffer.raw.readline(65536)
+                if message.strip():
+                    self.loop.call_soon_threadsafe(self.inbox.put_nowait, json.loads(message))
+            self.loop.call_soon_threadsafe(self.inbox.put_nowait, None)
+        except (ValueError, OSError, RuntimeError) as exc:
+            trace(f"inbox: {exc!r}")
+            if not self.loop.is_closed():
+                self.loop.call_soon_threadsafe(self.inbox.put_nowait, None)
+
+    async def serve(self):
+        while (msg := await self.inbox.get()) is not None:
+            await getattr(self, "on_" + str(msg.get("op")), self.unknown)(msg)
+        self.quiet()
+        if self.released:
+            self.released.set()
+        if self.ticket:
+            self.ticket.drop() if self.ticket.drafting else self.ticket.stop.trigger("Durduruldu.")
+        await self.settled()
+
+    async def unknown(self, msg):
+        emit("error", text="İstek tanınmadı.")
+
+    def quiet(self):
+        """No draft is about to be started."""
+        if self.timer:
+            self.timer.cancel()
+            self.timer = None
+
+    async def settled(self):
+        if self.work:
+            await asyncio.shield(self.work)
+
+    def begin(self, ticket):
+        self.ticket = ticket
+        self.work = asyncio.ensure_future(self.carry(ticket))
+
+    async def carry(self, ticket):
+        try:
+            await run(ticket, self.prepared)
+        except Exception as exc:
+            trace(f"run failed: {exc!r}")
+            if not ticket.dropped:
+                emit("error", text=str(exc)[:480] or type(exc).__name__, need=getattr(exc, "need", None))
+        ticket.over = True
+        if ticket.dropped:
+            return
+        emit("idle", n=ticket.n)
+        if rest := getattr(self.provider, "rest", None):
+            try:
+                await rest((await asyncio.to_thread(planner_prompt))[0])
+            except Exception as exc:  # the next task starts one itself
+                trace(f"rest: {exc!r}")
+
+    async def on_run(self, msg):
+        self.quiet()
+        self.drafts, ticket = 0, self.ticket
+        if ticket and not ticket.over:
+            if not ticket.drafting:
+                ticket.n = msg.get("n", 0)
+                ticket.add(asked(str(msg.get("text", "")).strip()))
+                return
+            if ticket.req["text"] == msg["text"] and ticket.req.get("front") == msg.get("front") \
+                    and time.monotonic() - ticket.born < DRAFT_S:
+                ticket.n = msg.get("n", 0)
+                ticket.go.set()
+                return
+            ticket.drop()
+        await self.settled()
+        ticket = Ticket(msg)
+        ticket.go.set()
+        self.begin(ticket)
+
+    async def on_draft(self, msg):
+        """Typed or heard so far, not sent."""
+        self.quiet()
+        ticket = self.ticket if self.ticket and not self.ticket.over else None
+        if ticket and not ticket.drafting:
+            return
+        if ticket:
+            if ticket.req["text"] == msg["text"]:
+                return
+            ticket.drop()
+        text = asked(str(msg.get("text", ""))).strip()
+        if not text:
+            self.drafts = 0
+        if len(text.split()) < 2 or self.drafts >= DRAFTS or not hasattr(self.provider, "prime"):
+            return
+
+        async def later():
+            await asyncio.sleep(PAUSE_WHOLE if whole(text) else PAUSE_S)
+            await self.settled()
+            self.drafts += 1
+            self.begin(Ticket(msg))
+        self.timer = asyncio.ensure_future(later())
+
+    async def on_look(self, msg):
+        if not self.ticket or self.ticket.over:
+            look(msg, self.provider)
+
+    async def on_hold(self, msg):
+        if self.ticket and not self.ticket.drafting:
+            self.ticket.free.clear()
+
+    async def on_free(self, msg):
+        if self.ticket:
+            self.ticket.free.set()
+
+    async def on_stop(self, msg):
+        self.quiet()
+        if self.released:
+            self.released.cancelled = True
+            self.released.set()
+        if self.ticket and not self.ticket.over:
+            self.ticket.drop() if self.ticket.drafting else self.ticket.stop.trigger("Durduruldu.")
+
+    async def on_mic(self, msg):
+        """Spoken: the words go to the app, which sends them back as the task."""
+        if self.hearing and not self.hearing.done():
+            return
+        await self.on_look(msg)
+        self.released = threading.Event()
+        self.released.cancelled = False
+        self.hearing = asyncio.ensure_future(self.hear(msg, self.released))
+
+    async def on_release(self, msg):
+        if self.released:
+            self.released.set()
+
+    async def hear(self, msg, released):
+        from speech import listen as listen_to
+
+        def heard(text):
+            emit("partial", text=text)
+            draft = dict(op="draft", text=str(msg.get("before", "")) + text, front=msg.get("front"), model=self.model,
+                         spoken=True)
+            self.loop.call_soon_threadsafe(self.inbox.put_nowait, draft)
+        try:
+            text = await asyncio.to_thread(listen_to, emit, released, heard)
+            if released.cancelled:
+                emit("unheard", text="")
+            elif text:
+                emit("transcript", text=text)
+            else:
+                emit("unheard", text="Konuşma anlaşılamadı. Tekrar dene.")
+        except Exception as exc:
+            emit("unheard", text=str(exc)[:300] or type(exc).__name__)
 
 
 def main():
     req = json.loads(sys.stdin.buffer.raw.readline(65536))
     if req["op"] == "warm":
-        # Prepare now, then wait for the task: the app keeps this process ready.
+        # Prepare now, then wait for the tasks: the app keeps this process ready.
         async def warm():
             model = validate(dict(text="-", model=req.get("model", "")))[1]
             prepared = await prepare(model)
@@ -721,21 +1053,10 @@ def main():
                 def check():
                     emit("checked", need=signin.status())
                 threading.Thread(target=check, daemon=True).start()
+            engine = Engine(model, prepared)
+            threading.Thread(target=engine.read, daemon=True).start()
             try:
-                while True:
-                    line = await asyncio.to_thread(sys.stdin.buffer.raw.readline, 65536)
-                    task = json.loads(line) if line.strip() else {}
-                    if task.get("op") in ("look", "mic"):
-                        look(task, prepared[1])
-                    if task.get("op") == "look":
-                        continue
-                    if task.get("op") != "mic":
-                        break
-                    # Spoken: the words go to the app, which sends them back as the task.
-                    from speech import listen as hear
-                    await asyncio.to_thread(hear, emit)
-                if task.get("op") == "run" and validate(task)[1] == model:
-                    await run(task, prepared)
+                await engine.serve()
             finally:
                 await close_providers()
         asyncio.run(warm())
@@ -744,8 +1065,6 @@ def main():
     elif req["op"] == "setup":
         import signin
         signin.setup(emit)
-    elif req["op"] == "run":
-        asyncio.run(run(req))
     else:
         raise ValueError("İstek tanınmadı.")
 

@@ -4,6 +4,7 @@
 //   list <id> <hwnd>   -> {"id":..,"ms":..,"els":[{"role","name","aid","x","y","w","h"}]}
 //   page <id> <hwnd>   -> {"id":..,"url","title","text","links":[[name, address]]} of the web page in it
 //   at <id> <x> <y>    -> {"id":..,"names":[name of the element there and its ancestors]}
+//   goto <id> <hwnd> <text> -> {"id":..,"rect":[x,y,w,h]} after scrolling that text into view; no rect: not there
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -51,6 +52,7 @@ static class Uia
                 reply["id"] = long.Parse(parts[1]);
                 if (parts[0] == "list") reply["els"] = List(new IntPtr(long.Parse(parts[2])), want, cache, reply);
                 else if (parts[0] == "page") Page(new IntPtr(long.Parse(parts[2])), reply);
+                else if (parts[0] == "goto") Goto(new IntPtr(long.Parse(parts[2])), string.Join(" ", parts, 3, parts.Length - 3), reply);
                 else if (parts[0] == "at") reply["names"] = At(double.Parse(parts[2]), double.Parse(parts[3]));
             }
             catch (Exception e) { reply["error"] = e.GetType().Name + ": " + e.Message; }
@@ -110,6 +112,83 @@ static class Uia
                 if (links.Count >= 600) break;
             }
         reply["links"] = links;
+    }
+
+    /// Scrolls a text of a page, document or list into view, wherever it is in there.
+    static void Goto(IntPtr hwnd, string text, Dictionary<string, object> reply)
+    {
+        var root = AutomationElement.FromHandle(hwnd);
+        for (int go = 0; go < 4; go++) // a page's tree is built when it is first asked for
+        {
+            if (go > 0) System.Threading.Thread.Sleep(250);
+            if (GotoText(root, text, reply) || GotoElement(root, text, reply)) return;
+        }
+    }
+
+    static bool GotoText(AutomationElement root, string text, Dictionary<string, object> reply)
+    {
+        object pattern;
+        foreach (AutomationElement doc in root.FindAll(TreeScope.Subtree, new AndCondition(
+            new PropertyCondition(AutomationElement.IsTextPatternAvailableProperty, true),
+            new PropertyCondition(AutomationElement.IsOffscreenProperty, false),
+            new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document),
+                            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit)))))
+        {
+            if (!doc.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) continue;
+            var range = ((TextPattern)pattern).DocumentRange.FindText(text, false, true);
+            // Chrome's answer is some characters off on a page of many lines.
+            if (range == null || !Same(range.GetText(text.Length + 1), text)) continue;
+            var own = range.GetEnclosingElement();
+            if (own == null || Automation.Compare(own, doc) || !Center(own)) range.ScrollIntoView(true);
+            for (int i = 0; i < 20; i++) // it moves a moment later
+            {
+                System.Threading.Thread.Sleep(15);
+                var rects = range.GetBoundingRectangles();
+                if (rects.Length > 0 && Put(rects[0], reply)) return true;
+            }
+            return Put(doc.Current.BoundingRectangle, reply);
+        }
+        return false;
+    }
+
+    static bool GotoElement(AutomationElement root, string text, Dictionary<string, object> reply)
+    {
+        var cache = new CacheRequest { TreeScope = TreeScope.Element };
+        cache.Add(AutomationElement.NameProperty);
+        AutomationElement best = null;
+        using (cache.Activate())
+            foreach (AutomationElement e in root.FindAll(TreeScope.Descendants,
+                     new PropertyCondition(AutomationElement.IsScrollItemPatternAvailableProperty, true)))
+            {
+                var name = e.Cached.Name ?? "";
+                if (name.IndexOf(text, StringComparison.CurrentCultureIgnoreCase) < 0) continue;
+                if (best == null || name.Length < best.Cached.Name.Length) best = e;
+                if (Same(name, text)) break;
+            }
+        if (best == null || !Center(best)) return false;
+        System.Threading.Thread.Sleep(60);
+        return Put(best.Current.BoundingRectangle, reply);
+    }
+
+    static bool Same(string a, string b)
+    {
+        return string.Compare((a ?? "").Trim(), b.Trim(), StringComparison.CurrentCultureIgnoreCase) == 0;
+    }
+
+    /// To the middle of the view: at its edge a fixed header or footer may lie over it.
+    static bool Center(AutomationElement e)
+    {
+        object pattern;
+        if (!e.TryGetCurrentPattern(ScrollItemPattern.Pattern, out pattern)) return false;
+        ((ScrollItemPattern)pattern).ScrollIntoView();
+        return true;
+    }
+
+    static bool Put(System.Windows.Rect r, Dictionary<string, object> reply)
+    {
+        if (r.IsEmpty || r.Width < 2) return false;
+        reply["rect"] = new[] { (int)r.X, (int)r.Y, (int)r.Width, (int)r.Height };
+        return true;
     }
 
     static List<string> At(double x, double y)

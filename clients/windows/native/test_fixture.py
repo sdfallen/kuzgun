@@ -79,13 +79,16 @@ def test_claude_cli_env_is_standalone():
 # Stands in for the CLI: one text line and one result per message, naming its place in the conversation.
 FAKE_CLI = """import sys, json
 for n, line in enumerate(sys.stdin, 1):
+    if json.loads(line)["type"] == "control_request":
+        print(json.dumps(dict(type="control_response")), flush=True)
+        continue
     print(json.dumps(dict(type="stream_event", event=dict(type="content_block_delta",
           delta=dict(type="text_delta", text=f"message {n}")))), flush=True)
     print(json.dumps(dict(type="result", subtype="success", is_error=%s)), flush=True)
 """
 
 
-def test_claude_cli_primed_before_the_task(tmp_path):
+def test_claude_cli_primed_before_the_task(tmp_path, monkeypatch):
     from freefall.providers import claude_cli
     from freefall.providers.base import Message
 
@@ -109,16 +112,36 @@ def test_claude_cli_primed_before_the_task(tmp_path):
         out = []
         for _ in range(2):
             out.append("".join([t async for t in p.stream([Message("system", "rules"), Message("user", "go")])]))
-        await p.rest("rules")  # the next task starts a conversation of its own
-        out.append("".join([t async for t in p.stream([Message("system", "rules"), Message("user", "go")])]))
+        for follow in (14, 1):  # the next task goes on in a short conversation, not in a long one
+            monkeypatch.setattr(claude_cli, "FOLLOW_TURNS", follow)
+            await p.rest("rules")
+            out.append("".join([t async for t in p.stream([Message("system", "rules"), Message("user", "go")])]))
         await claude_cli.close_all()
         return out, len(started)
 
+    async def dropped(finished):
+        """The reply after one that was given up: read to its first text, or not at all."""
+        p = claude_cli.ClaudeCLIProvider("m", exe="x", workdir=str(tmp_path))
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-c", FAKE_CLI % False, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+        claude_cli._LIVE.add(proc)
+        p._talk = claude_cli.Talk(proc, p._prompt_file("rules")[1])
+        ask = [Message("system", "rules"), Message("user", "go")]
+        first = p.stream(ask)
+        assert await anext(first) == "message 1"
+        if finished:
+            await first.aclose()
+        out = "".join([t async for t in p.stream(ask)])  # `first` may still be open: its reader was cancelled
+        await claude_cli.close_all()
+        return out
+
     # A task is one conversation; the warm-up's own reply never reaches the planner.
-    assert asyncio.run(replies(False, False)) == (["message 1", "message 2", "message 1"], 2)
-    assert asyncio.run(replies(True, False)) == (["message 2", "message 3", "message 1"], 2)
+    assert asyncio.run(replies(False, False)) == (["message 1", "message 2", "message 3", "message 1"], 2)
+    assert asyncio.run(replies(True, False)) == (["message 2", "message 3", "message 4", "message 1"], 2)
     # A warm-up that fails costs a fresh process, never the task.
-    assert asyncio.run(replies(True, True))[0] == ["message 1", "message 2", "message 1"]
+    assert asyncio.run(replies(True, True))[0] == ["message 1", "message 2", "message 3", "message 1"]
+    # What is left of a reply that was given up is never read as the next one.
+    assert asyncio.run(dropped(True)) == asyncio.run(dropped(False)) == "message 3"
 
 
 def test_chess_board_is_read_from_the_screen():

@@ -11,6 +11,7 @@ import html
 import io
 import os
 import re
+import sys
 import threading
 import time
 import urllib.parse
@@ -22,8 +23,13 @@ import winapps
 BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "chromium.exe"}
 LOAD_S = 11.0
 FETCH_S = 25.0
-GRACE_S = 0.7  # the browser may take this much longer than the bare page
+GRACE_S = 0.7  # after the bare page is there, the browser gets this much longer to show more than it
 FIND_S, FIND_PAGES = 6.0, 60  # one search through a site
+# The results page is the user's browser's own. This engine's links are the pages'
+# addresses, so they can all be read at once; Google's lead there only by a click.
+RESULTS = "https://duckduckgo.com/?kl=tr-tr&q="
+OTHER_RESULTS = "https://www.google.com/search?q="  # when that one shows nothing
+RESULTS_S, READ_S, READ_PAGES = 7.0, 2.0, 9
 HEADERS = {"User-Agent": "Mozilla/5.0", "Accept-Language": "tr,en;q=0.8"}
 MAX_BYTES = 60 << 20
 TEXT, LINKS = 9000, 40
@@ -152,7 +158,7 @@ def read(url: str | None, words: set[str], stopped, opened: bool = False) -> str
     global _shown
     was = snapshot(front, 1.5).get("url") if front and not opened else ""
     wrapped = bool(WRAPPED.search(url))
-    shot, last, still, raised = {}, -1, 0, False
+    shot, last, still, raised, source = {}, -1, 0, False, "browser"
     while not stopped():
         if got.get("pdf"):
             while not got.get("done") and time.monotonic() < end + FETCH_S and not stopped():
@@ -181,21 +187,101 @@ def read(url: str | None, words: set[str], stopped, opened: bool = False) -> str
                 last = size
         if time.monotonic() > end:
             break
-        if not wrapped and got.get("text") and time.monotonic() - got["done_at"] > GRACE_S and _enough(got, url):
-            shot = {k: got[k] for k in ("url", "title", "text", "links")}
+        if front and not wrapped and got.get("text") and time.monotonic() - got["done_at"] > GRACE_S \
+                and _same(at, url) and size <= len(_tidy(got["text"])) * 1.1 and _enough(got, url, words):
+            shot, source = {k: got[k] for k in ("url", "title", "text", "links")}, "fetched"
             break  # the browser is still drawing what is already known
         time.sleep(.1)
     if len(shot.get("text") or "") < 200 < len(got.get("text") or ""):
-        shot = dict(shot, url=url, text=got["text"])
+        shot, source = dict(shot, url=url, text=got["text"]), "fetched"
     if not shot.get("text"):
         raise OSError(f"the page could not be read ({got.get('error', 'it is still loading')}); look at the screen")
     _shown = (shot.get("url") or url, front)
+    if os.environ.get("FREEFALL_TRACE"):
+        print(f"  page from: {source}, {len(shot['text'])} of browser {last} / fetched {len(got.get('text') or '')}",
+              file=sys.stderr, flush=True)
     return _page(shot.get("url") or url, shot, words)
 
 
-def _enough(got: dict, url: str) -> bool:
-    """Is the bare page the page itself, not a sign-in, a redirect or an empty shell for scripts?"""
-    return not got["signs_in"] and _same(got["url"], url) and len(_tidy(got["text"])) > 1500
+def _enough(got: dict, url: str, words: set[str]) -> bool:
+    """Is the bare page the page itself, not a sign-in, a redirect or a shell
+    for scripts? It must say something of what was asked."""
+    text = winapps.fold(got["text"])
+    return not got["signs_in"] and _same(got["url"], url) and len(_tidy(got["text"])) > 1500 \
+        and sum(_stem(w) in text for w in words) * 3 >= len(words)
+
+
+def results_page(query: str) -> str:
+    return RESULTS + urllib.parse.quote_plus(query)
+
+
+def _query(url: str) -> tuple[str, str]:
+    at = urllib.parse.urlsplit(url)
+    return at.netloc.lower(), " ".join(urllib.parse.parse_qs(at.query).get("q", [""])[0].lower().split())
+
+
+def research(url: str, words: set[str], stopped) -> str:
+    """The results page at `url` is loading in the browser: as soon as it lists
+    results, the first ones are fetched beside each other, and what they say
+    about `words` comes back with the list. Raises OSError with a reason."""
+    began = time.monotonic()
+    end, shot, found = began + RESULTS_S, {}, []
+    while time.monotonic() < end and not stopped():
+        if front := browser():
+            shot = snapshot(front, 3)
+            if _query(shot.get("url") or "") == _query(url):  # not the page of the search before
+                before, found = len(found), []
+                for name, to in shot.get("links") or []:
+                    if m := re.search(r"[?&]uddg=([^&]+)", to):
+                        to = urllib.parse.unquote(m[1])
+                    host = urllib.parse.urlsplit(to).netloc
+                    if to.startswith("http") and host and "duckduckgo" not in host and "duck.ai" not in host \
+                            and to not in (f[1] for f in found) and sum(host == f[2] for f in found) < 2:
+                        found.append((" ".join(name.split())[:120], to, host))
+                if len(found) != before:
+                    grew = time.monotonic()
+                if len(found) >= 6 or found and time.monotonic() - grew > 1.5:
+                    break
+        time.sleep(.1)
+    if not found:
+        raise OSError("the search showed no results; look at the screen")
+    listed = time.monotonic()
+    pages = {to: {} for _, to, _ in found[:READ_PAGES]}
+    for to, into in pages.items():
+        threading.Thread(target=_fetch, args=(to, into), daemon=True).start()
+
+    def says(page):
+        text = "\n".join(page["pages"]) if page.get("pages") else _tidy(page.get("text") or "")
+        return text if len(text) > 300 else ""
+
+    end = time.monotonic() + READ_S
+    while time.monotonic() < end and not stopped() and not all(p.get("done") for p in pages.values()):
+        time.sleep(.05)
+        if sum(bool(p.get("done") and says(p)) for p in pages.values()) >= 6:
+            break
+    stems = {_stem(w) for w in words}
+
+    def fit(text):
+        have = winapps.fold(text[:200_000])
+        return sum(w in have for w in stems)
+    read = [(fit(text), -i, to, page) for i, (to, page) in enumerate(pages.items()) if page.get("done") and (text := says(page))]
+    best = sorted(sorted(read, key=lambda r: r[:2], reverse=True)[:5], key=lambda r: -r[1])
+    lines = _links(url, [(f"{name} ({host})", to) for name, to, host in found], words)
+    out = ["Results of the web search (its page is open in the browser):\n" + "\n".join(lines[:12])]
+    text = _tidy(shot.get("text") or "")
+    out.append("What the results page says of them:\n" + reading.passages([text], words, 2500))
+    for _, _, to, page in best:
+        n = _known.index(to) + 1 if to in _known else 0
+        out.append(f'Read: link {n} "{page.get("title") or ""}" <{to}>\n'
+                   + reading.passages(page.get("pages") or [_tidy(page["text"])], words, 2400))
+    if os.environ.get("FREEFALL_TRACE"):
+        print(f"  research: {len(found)} results after {listed - began:.1f}s, {len(read)} of {len(pages)} pages read in "
+              f"{time.monotonic() - listed:.1f}s; not: "
+              + ", ".join(urllib.parse.urlsplit(to).netloc for to, p in pages.items() if not (p.get("done") and says(p))),
+              file=sys.stderr, flush=True)
+    out.append("Answer from what was read here when it holds the answer; else read one more page in full "
+               '(open "contents of link N") or search with other words.')
+    return "\n---\n".join(out)
 
 
 def _stem(word: str) -> str:

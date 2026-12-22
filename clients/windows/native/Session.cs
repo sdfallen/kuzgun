@@ -30,10 +30,11 @@ partial class Desktop {
         overlay.Clear();
         if(child==null)return;
         if(op=="run")Label("WorkTitle").Text="Duruyor…";
-        Write(new{op="stop"});StopPipe();
-        var pending=child;
+        Write(new{op="stop"});
+        if(quitting||op!="run"&&op!="mic")StopPipe(); // the engine stays for the next task
+        var pending=child;int asked=serial;
         Data.Later(8000,()=>{
-            if(child==pending&&!pending.HasExited){
+            if(child==pending&&serial==asked&&!pending.HasExited){
                 try{pending.Kill();}catch(InvalidOperationException){}
             }
         });
@@ -93,7 +94,10 @@ partial class Desktop {
         Process p=null;
         try{
             if((op=="run"||op=="mic")&&spare!=null&&!spare.HasExited&&spareModel==Model){p=spare;spare=null;}
-            else{p=Spawn();if(op=="mic")Send(p,new{op="warm",model=Model});}
+            else{
+                p=Spawn();
+                if(op=="run"||op=="mic"){DropSpare();spareModel=Model;Send(p,new{op="warm",model=Model});}
+            }
             child=p;Refresh();
             if(op=="account")Notice("Oturum denetleniyor…",Info);
             Write(request);
@@ -102,23 +106,42 @@ partial class Desktop {
     }
     void Limit(Process p){
         timeout?.Stop();
-        timeout=Data.Later(op=="run"?640000:op=="setup"?1900000:45000,()=>{
+        timeout=Data.Later(op=="run"?3700000:op=="setup"?1900000:45000,()=>{
             if(child==p){Stop();Fail("Zaman sınırı doldu.");}
         });
     }
+    /// The task is over; its engine waits for the next one.
+    void Idle(){
+        var p=child;
+        if(p==null)return;
+        bool run=Over();
+        if(quitting||spare!=null||spareModel!=Model){try{p.Kill();}catch(InvalidOperationException){}} // another model was picked
+        else spare=p;
+        if(quitting){Shutdown();return;}
+        Back(run);
+    }
+    /// The engine's process ended: the setup and account checks do, a task's only when it failed.
     void Finish(Process p){
         if(child!=p)return;
-        timeout?.Stop();timer?.Stop();micHeld=false;
+        bool run=Over();
+        if(!started&&!failed&&!quitting)Fail("Motor yanıt vermeden kapandı. Kurulum dosyalarını kontrol et.");
+        p.Dispose();
+        if(quitting){Shutdown();return;}
+        Back(run);
+    }
+    bool Over(){
+        timeout?.Stop();timer?.Stop();micHeld=attending=false;
         bool run=op=="run";
         child=null;
         if(run){SetRunning(false);overlay.Cursor.Leave(Dock());}
         Listening(false);Label("Hint").Text="Bilgisayarı kontrol et";Refresh();
-        if(!started&&!failed&&!quitting)Fail("Motor yanıt vermeden kapandı. Kurulum dosyalarını kontrol et.");
-        p.Dispose();
-        if(quitting){Shutdown();return;}
         op=null;
+        return run;
+    }
+    void Back(bool run){
         if(run&&composer.IsVisible){composer.Activate();Draft.Focus();}
         Prewarm();
+        if(Draft.Text!="")Think(); // typed while the task was ending
     }
     // Claude Code on a PC without it ------------------------------------------
 
@@ -161,6 +184,8 @@ partial class Desktop {
         default: return line;
         }
     }
+    /// What the microphone has understood so far, where the status is.
+    void Heard(string words)=>Label(Running?"WorkTitle":"Hint").Text=words;
     void Event(Map d){
         var text=d.S("text");
         if(d.S("need")!=""){started=true;Need(d.S("need"),d.S("event")=="setup"?text:"");return;}
@@ -187,13 +212,22 @@ partial class Desktop {
                 "ChatGPT oturumu doğrulanamadı. Codex CLI oturumunu kontrol et.",state=="chatgpt"?Ok:Warn,ms:state=="chatgpt"?4000:0);
             break;
         case "listening":
-            Listening(true);Label("Hint").Text="Dinleniyor…";break;
+            Listening(true);Heard("Dinleniyor…");break;
+        case "partial":
+            Heard("“"+text+"”");break;
         case "decoding":
-            Listening(false);Label("Hint").Text="Metne dönüştürülüyor…";break;
+            Listening(false);break;
         case "transcript":
-            started=true;Label("Hint").Text="Bilgisayarı kontrol et";
-            if(string.IsNullOrWhiteSpace(text)){Notice("Konuşma anlaşılamadı. Tekrar dene.",Warn,ms:3500);StopPipe();return;}
-            Submit((Draft.Text+" "+text).Trim(),spoken:true);break; // letting go of the key sends it
+            started=true;Listening(false);Label("Hint").Text="Bilgisayarı kontrol et";
+            Submit(((Running?"":Draft.Text)+" "+text).Trim(),spoken:true);break; // letting go of the key sends it
+        case "unheard":
+            started=true;Listening(false);
+            if(text!="")Notice(text,Warn,ms:3500);
+            if(op=="mic")Idle();
+            break;
+        case "idle":
+            if((int)d.N("n")==serial)Idle(); // else another request is already on its way
+            break;
         case "ready":
             started=true;Label("WorkTitle").Text="Düşünüyor…";break;
         case "step":

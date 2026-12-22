@@ -45,7 +45,9 @@ partial class Desktop {
     bool signedIn,quitting,hotMic,micHeld,started,failed,answered,toggle,voice=true;
     int micKey,modelChoice;
     string op,lastTask="",modelName="",micShortcut="";
-    Process child;
+    Process child; // the engine while a task (or its microphone) uses it
+    int serial; // of the last request sent to the engine
+    bool sending,attending; // attending: the user is typing to a running task: it waits
     DispatcherTimer timer,timeout,noticeTimer;
     Storyboard working,listening;
     Action noticeAct; // what the notice's button does
@@ -109,11 +111,13 @@ partial class Desktop {
         working=Loops();listening=Waves();
 
         composer.Activated+=(s,e)=>Look();
-        Draft.TextChanged+=(s,e)=>{if(Draft.Text.Length==1)Look();Refresh();};
+        Draft.TextChanged+=(s,e)=>{if(Draft.Text.Length==1)Look();Think();Refresh();};
+        Draft.PreviewMouseLeftButtonDown+=(s,e)=>{if(Running&&!attending)Attend();};
+        composer.Deactivated+=(s,e)=>Resume();
         Draft.PreviewKeyDown+=Typing;
         Draft.GotKeyboardFocus+=(s,e)=>Animate(Find<Border>("Halo"),UIElement.OpacityProperty,1,160);
         Draft.LostKeyboardFocus+=(s,e)=>Animate(Find<Border>("Halo"),UIElement.OpacityProperty,0,220);
-        Btn("Action").Click+=(s,e)=>{if(Running)Stop();else Submit();};
+        Btn("Action").Click+=(s,e)=>{if(Running&&Draft.Text.Trim()=="")Stop();else Submit();};
         Btn("NoticeAction").Click+=(s,e)=>{HideNotice();noticeAct?.Invoke();};
         Btn("Mic").PreviewMouseLeftButtonDown+=(s,e)=>{e.Handled=true;Btn("Mic").CaptureMouse();StartMic();};
         Btn("Mic").PreviewMouseLeftButtonUp+=(s,e)=>{ReleaseMic();Btn("Mic").ReleaseMouseCapture();};
@@ -144,11 +148,11 @@ partial class Desktop {
 
     void Refresh(){
         bool empty=Draft.Text.Length==0;
-        Visible("Hint",empty&&!Running);
-        Visible("Send",!Running);Visible("StopGlyph",Running);
-        Btn("Action").ToolTip=Running?"Durdur":"Gönder";
+        Visible("Hint",empty&&!Running);Visible("Working",empty&&Running);
+        Visible("Send",!Running||!empty);Visible("StopGlyph",Running&&empty);
+        Btn("Action").ToolTip=Running&&empty?"Durdur":"Gönder";
         Btn("Action").IsEnabled=Running||!empty;
-        Btn("Mic").IsEnabled=voice&&child==null;
+        Btn("Mic").IsEnabled=voice&&(child==null||op=="run"||op=="mic");
         Btn("Mic").ToolTip=voice?"Basılı tut ve konuş"+(hotMic?"  ("+micShortcut+")":""):"Bağlam menüsünden bas-konuşu aç";
     }
     void Typing(object s,KeyEventArgs e){
@@ -159,6 +163,7 @@ partial class Desktop {
         else if(e.Key==Key.Escape){e.Handled=true;Escape();}
     }
     void Escape(){
+        if(Running&&Draft.Text!=""){Draft.Clear();return;}
         if(Running){Stop();return;}
         if(Draft.Text!="")Draft.Clear();else Disappear();
     }
@@ -167,7 +172,8 @@ partial class Desktop {
         SetWindowLong(handle,ExStyle,GetWindowLong(handle,ExStyle)&~NoActivate);
         composer.Opacity=shown?composer.Opacity:0;
         composer.Show();composer.Activate();
-        if(!Running)Draft.Focus();
+        Draft.Focus();
+        if(Running)Attend();
         if(shown)return;
         var scale=Find<ScaleTransform>("ComposerScale");
         var spring=new BackEase{EasingMode=EasingMode.EaseOut,Amplitude=.35};
@@ -184,24 +190,57 @@ partial class Desktop {
     void Toggle(){
         if(composer.IsVisible&&composer.IsActive&&!Running)Disappear();else Appear();
     }
+    /// The user turns to the composer while a task runs: the task holds still until they are done.
+    void Attend(){
+        if(!attending)Write(new{op="hold"});
+        attending=true;
+        SetWindowLong(handle,ExStyle,GetWindowLong(handle,ExStyle)&~NoActivate);
+        composer.Activate();Draft.Focus();
+    }
+    void Resume(){
+        if(!attending)return;
+        attending=false;
+        if(!Running)return;
+        SetWindowLong(handle,ExStyle,GetWindowLong(handle,ExStyle)|NoActivate);
+        Write(new{op="free"});
+    }
+    /// What the engine gets for a text: the last exchanges first, so a follow-up keeps its meaning.
+    string Compose(string text){
+        string context=Context();
+        return context.Length+text.Length>4000?text:context+text;
+    }
+    /// The waiting engine thinks the request through while it is being typed.
+    void Think(){
+        if(!sending&&child==null&&spare!=null)Send(spare,new{op="draft",text=Compose(Draft.Text.Trim()),model=Model,front=before.ToInt64()});
+    }
 
     /// spoken: the words came from this engine's microphone; it runs them too.
     void Submit(string text=null,bool spoken=false){
-        if(child!=null&&!spoken)return;
+        bool change=Running; // said to the running task
+        if(child!=null&&!spoken&&!change)return;
         text=(text??Draft.Text).Trim();
         if(text=="")return;
-        lastTask=text;answered=false;
-        HideNotice();overlay.Clear();
-        string context=Context();
-        if(context.Length+text.Length>4000)context="";
+        answered=false;
+        HideNotice();
+        if(change){
+            Say("user",text);
+            attending=false; // the request itself lets the task go on
+            Draft.Clear();Sweep();
+            Label("WorkTitle").Text="“"+text+"”";
+            Yield();
+            Write(new{op="run",text,model=Model,spoken,front=before.ToInt64(),n=++serial});
+            return;
+        }
+        lastTask=text;overlay.Clear();
+        string whole=Compose(text);
         Say("user",text);
-        Draft.Clear();
+        var request=new{op="run",text=whole,model=Model,spoken,front=before.ToInt64(),n=++serial};
+        sending=true;Draft.Clear();sending=false; // no empty draft: this one is about to be sent
         Sweep();
         if(spoken)op="run"; // before the working view: it reads Running
         SetRunning(true,spoken?"“"+text+"”":"Ekrana bakıyor…");
         overlay.Cursor.Appear(Dock());
         Yield();
-        var request=new{op="run",text=context+text,model=Model,spoken};
         if(spoken){started=false;Write(request);Limit(child);}
         else Start("run",request);
     }
@@ -237,7 +276,6 @@ partial class Desktop {
         }
     }
     void SetRunning(bool on,string title=""){
-        Visible("Task",!on);Visible("Working",on);
         if(on){Label("WorkTitle").Text=title;working.Begin(composer,true);}
         else{
             working.Stop(composer);
@@ -384,7 +422,7 @@ partial class Desktop {
     IntPtr Keys(IntPtr h,int msg,IntPtr w,IntPtr l,ref bool handled){
         if(msg==0x312){
             if((int)w==1) Toggle();
-            else if((int)w==2&&child==null){
+            else if((int)w==2&&!micHeld&&(child==null||Running)){
                 StartMic();
                 timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(16)};
                 timer.Tick+=(s,e)=>{if((GetAsyncKeyState(micKey)&0x8000)==0 || !micHeld)ReleaseMic();};
@@ -394,14 +432,16 @@ partial class Desktop {
         return IntPtr.Zero;
     }
     void StartMic(){
-        if(child!=null||!voice)return;
+        if(micHeld||!voice||(child!=null&&!Running))return;
         micHeld=true;
+        var request=new{op="mic",front=before.ToInt64(),before=Running?"":Compose(Draft.Text==""?"":Draft.Text.Trim()+" ")};
+        if(Running){Write(request);return;} // said to the running task
         if(!composer.IsVisible)Appear();
-        Start("mic",new{op="mic",front=before.ToInt64()});
+        Start("mic",request);
     }
     void ReleaseMic(){
         timer?.Stop();
-        if(micHeld){micHeld=false;if(op=="mic")Write(new{op="release"});}
+        if(micHeld){micHeld=false;Write(new{op="release"});}
     }
 
     void Quit(){

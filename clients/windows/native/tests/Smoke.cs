@@ -102,7 +102,16 @@ partial class Desktop {
         Console.WriteLine("frames per second while working "+fps);
         Require(fps>=50,"60 FPS animation ("+fps+")");
         Shot("working");
+        // The composer stays usable: what is typed now changes the running task.
+        if(Running){
+            Draft.Text="bir de şunu";
+            Require(Running&&!Find<FrameworkElement>("Working").IsVisible&&Find<FrameworkElement>("Send").IsVisible,"typing during a task shows the draft");
+            Escape();
+            Require(Running&&Draft.Text==""&&Find<FrameworkElement>("Working").IsVisible,"Esc clears the draft, the task goes on");
+        }
         await Until(()=>child==null,60000);
+        Require(spare!=null&&!spare.HasExited,"the engine stays for the next task");
+        int engine=spare.Id;
         Require(Chat().Contains("Merhaba, ekranda ne var?")&&Chat().Contains("çevrimdışı örnek"),"question and answer remembered");
         Require(!Find<FrameworkElement>("Notice").IsVisible||Label("NoticeText").Text=="","no error");
         Require(overlay.Caption.IsVisible,"answer written on the screen");
@@ -156,11 +165,18 @@ partial class Desktop {
         foreach(var words in new[]{"","saat kaç"}){
             await Until(()=>child==null&&spare!=null);
             child=spare;spare=null;op="mic";Refresh();
+            if(words==""){
+                Event(new Map{{"event","unheard"},{"text",""}});
+                Require(!Running&&child==null&&spare!=null,"silence starts nothing");
+                continue;
+            }
+            Event(new Map{{"event","partial"},{"text","saat"}});
+            Require(Label("Hint").Text=="“saat”","words show while they are spoken");
             Event(new Map{{"event","transcript"},{"text",words}});
-            Require(words==""?!Running:Running&&Label("WorkTitle").Text=="“saat kaç”",words==""?"silence starts nothing":"spoken words start the task");
+            Require(Running&&Label("WorkTitle").Text=="“saat kaç”","spoken words start the task");
             await Until(()=>child==null);
         }
-        Require(Chat().Contains("Freefall: Saat "),"spoken task answered by the same engine");
+        Require(Chat().Contains("Freefall: Saat ")&&spare!=null&&spare.Id==engine,"spoken task answered by the same engine");
         HideNotice();ClearChat();await Task.Delay(300);
 
         if(args.Length<2||args[1]!="drive")return;
