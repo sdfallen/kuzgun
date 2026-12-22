@@ -17,6 +17,7 @@ from ctypes import wintypes
 from uuid import UUID
 
 import winapps
+from freefall._win32 import OUR_TAG
 
 user32 = winapps.user32
 VOLUME_STEP = 0.10
@@ -128,9 +129,9 @@ def _keys(say, *vks):
     """Keys the engine's own table does not name (1: extended key, 2: up)."""
     def run(press):
         for vk in vks:
-            user32.keybd_event(vk, 0, 1, 0)
+            user32.keybd_event(vk, 0, 1, OUR_TAG)
         for vk in reversed(vks):
-            user32.keybd_event(vk, 0, 3, 0)
+            user32.keybd_event(vk, 0, 3, OUR_TAG)
         return say
     return run
 

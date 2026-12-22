@@ -18,6 +18,8 @@ $out=@();foreach($c in $u.Cells){if($c.Formula -ne ''){$out+=($c.Address($false,
 POWERPOINT = """$x=[Runtime.InteropServices.Marshal]::GetActiveObject('PowerPoint.Application');$out=@()
 foreach($s in $x.ActivePresentation.Slides){$t=@();foreach($h in $s.Shapes){if($h.HasTextFrame){$t+=$h.TextFrame.TextRange.Text}};$out+=($t -join ' | ')}
 @{slides=$out}|ConvertTo-Json -Compress"""
+WORD = """$x=[Runtime.InteropServices.Marshal]::GetActiveObject('Word.Application');$d=$x.ActiveDocument;$p=$d.Paragraphs(1).Range
+@{text=$d.Content.Text;bold=($p.Font.Bold -ne 0);middle=($p.ParagraphFormat.Alignment -eq 1);paragraphs=$d.Paragraphs.Count}|ConvertTo-Json -Compress"""
 TASKS = {
     "excel": ("excel.exe", EXCEL, [
         ("Excel'de aylık satış tablosu yap: Ocak 120, Şubat 150, Mart 90, Nisan 200, Mayıs 180, Haziran 210. En alta toplamını formülle yaz",
@@ -27,6 +29,9 @@ TASKS = {
     "powerpoint": ("powerpnt.exe", POWERPOINT, [
         ("PowerPoint'te kahvenin tarihi hakkında 3 slaytlık kısa bir sunum hazırla",
          lambda r: len(r["slides"]) >= 3 and all(len(s) > 12 for s in r["slides"][:3]))]),
+    "word": ("winword.exe", WORD, [
+        ("Word'de okul müdürüne kısa bir izin dilekçesi yaz, başlığı kalın ve ortada olsun, tarih ve imza yeri de olsun",
+         lambda r: len(r["text"]) > 150 and r["bold"] and r["middle"])]),
     "paint": ("mspaint.exe", None, [("Paint'te basit bir ev çiz: gövde, çatı, kapı, pencere", lambda r: True)]),
     "colour": ("mspaint.exe", None, [("Paint'te renkli bir resim yap: sarı güneş, kahverengi gövdeli yeşil ağaç, kırmızı çatılı ev", lambda r: True)]),
 }
@@ -55,7 +60,7 @@ def _ask(script):
     try:
         return json.loads(out)
     except ValueError:
-        return dict(cells=[], charts=0, slides=[])
+        return dict(cells=[], charts=0, slides=[], text="", bold=False, middle=False)
 
 
 def running(exe):

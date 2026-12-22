@@ -18,6 +18,8 @@ import unicodedata
 import winreg
 from ctypes import wintypes
 
+from freefall._win32 import OUR_TAG
+
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi")
@@ -48,6 +50,7 @@ kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 user32.IsWindowEnabled.argtypes = [wintypes.HWND]
 user32.GetLastActivePopup.argtypes = [wintypes.HWND]
 user32.GetLastActivePopup.restype = wintypes.HWND
+user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
 user32.EnumChildWindows.argtypes = [wintypes.HWND, WNDENUMPROC, wintypes.LPARAM]
 user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
 user32.FindWindowExW.restype = wintypes.HWND
@@ -351,7 +354,7 @@ def _start_page(hwnd: int, exe: str) -> None:
     while exe in OFFICE and time.monotonic() < end and not _wait(lambda: " - " in _title(hwnd), .4):
         if foreground() == hwnd:  # the page takes the key only once it is drawn
             for up in (0, KEYEVENTF_KEYUP):
-                user32.keybd_event(VK_ESCAPE, 0, up, 0)
+                user32.keybd_event(VK_ESCAPE, 0, up, OUR_TAG)  # not the user's: two of theirs stop the task
 
 
 def office_language() -> str:

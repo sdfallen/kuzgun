@@ -159,9 +159,21 @@ type "Title of slide 3"
 press ctrl+return
 type "First point\\nSecond point\\nThird point"
 done "Sunum hazır."
-Write real content: 3 to 5 short, true points on each slide. In Word type the text, \\n for a new paragraph."""
+Write real content: 3 to 5 short, true points on each slide. Word: type the text, \\n for a new paragraph. A look ({centre} centred, {right} to the right, ctrl+l to the left, {bold} bold, {italic} italic, {underline} underlined, {heading} a heading) is switched on before the text that has it and off after it:
+open "Word"
+press {centre}
+press {bold}
+type "TITLE\\n"
+press {bold}
+press ctrl+l
+type "First paragraph.\\n\\nSecond paragraph.\\n"
+done "Yazı hazır.\""""
+# In English and in Turkish, as Word and Excel themselves name them.
+OFFICE_KEYS = dict(sum=("=SUM(B2:B3)", "=TOPLA(B2:B3)"), bold=("ctrl+b", "ctrl+k"), italic=("ctrl+i", "ctrl+t"),
+                   underline=("ctrl+u", "ctrl+shift+a"), centre=("ctrl+e", "ctrl+r"), right=("ctrl+r", "ctrl+g"),
+                   heading=("alt+ctrl+1", "alt+1"))
 FORMULAS_TR = ("Office is Turkish here: formulas have Turkish names (TOPLA, ORTALAMA, EĞER, MAK, MİN, BAĞ_DEĞ_SAY, DÜŞEYARA), ; "
-               "between arguments and a comma for decimals. Bold is ctrl+k and italic ctrl+t (not ctrl+b, ctrl+i).")
+               "between arguments and a comma for decimals.")
 DRAG_LINE = "\ndrag X1 Y1 X2 Y2\n"
 PAINT_LINES = """paint X1 Y1 X2 Y2 X3 Y3 ...                          (draw in a paint program or on a whiteboard: one pen stroke through all the points)
 paint smooth X1 Y1 X2 Y2 X3 Y3 ...  |  paint circle X Y R  |  paint ellipse X Y W H
@@ -248,7 +260,7 @@ def planner_prompt():
     rules = [STAY_DONE, BRIEF, ONE_REPLY, SAVE, FIND, CONTROLS, NAMES, READING, WAITING, TEACH, MEMORY, CHESS, PUZZLES, SOUND]
     if office := winapps.office_language():
         turkish = office.startswith("tr")
-        rules.append(OFFICE.replace("{sum}", "=TOPLA(B2:B3)" if turkish else "=SUM(B2:B3)") + ("\n" + FORMULAS_TR if turkish else ""))
+        rules.append(re.sub(r"\{(\w+)\}", lambda m: OFFICE_KEYS[m[1]][turkish], OFFICE) + ("\n" + FORMULAS_TR if turkish else ""))
     if chats := [n for n, _ in winapps.start_apps() if MESSENGERS.search(n)]:
         rules.append(f"Messaging apps on this PC (open one of these, not its website): {', '.join(chats)}.")
     if kept := memory.lines():
@@ -354,7 +366,7 @@ async def until_change(ring, seq, timeout):
         seen = await ring.wait_for(lambda f: f.changed and f.seq > last, min(QUIET_S, left))
 
 
-OFFICE_DIALOGS = ({"control", "g"}, {"control", "h"}, {"control", "f"}, {"control", "1"}, {"control", "k"}, {"f5"})
+OFFICE_DIALOGS = ({"control", "h"}, {"control", "1"}, {"f5"})
 DIALOG_S = 2.0  # one that Office opens for the first time comes from the disk
 FILE_DIALOGS = ({"control", "s"}, {"control", "o"}, {"control", "shift", "s"}, {"f12"})
 
