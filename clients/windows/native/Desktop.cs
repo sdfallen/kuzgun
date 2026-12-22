@@ -44,7 +44,7 @@ partial class Desktop {
     readonly IntPtr handle;
     bool hands,offline; // hands: the microphone was tapped and stays open; offline: speech is recognized on this PC
     bool signedIn,quitting,hotMic,micHeld,started,failed,answered,toggle,voice=true;
-    int micKey,modelChoice;
+    int micKey,modelChoice,pace; // pace: how long it stops before each step, see Paces
     string op,lastTask="",modelName="",micShortcut="";
     Process child; // the engine while a task (or its microphone) uses it
     int serial; // of the last request sent to the engine
@@ -67,6 +67,7 @@ partial class Desktop {
     // The planner, fastest first. Claude models run through the user's Claude Code CLI,
     // GPT-6.1 Terra and custom names through their Codex CLI (ChatGPT plan).
     static readonly string[] Models={"claude-cli:claude-haiku-5-5","claude-cli:claude-sonnet-5-5","gpt-6.1-terra",null,"demo"};
+    static readonly string[] Paces={"En hızlı","Dengeli (adımları izleyebilirsin)","Dikkatli (yavaş yavaş gösterir)"};
     static readonly string[] ModelTitles={"Claude Haiku 5.5 (en hızlı)","Claude Sonnet 5.5","GPT-6.1 Terra (Codex)","Özel Codex modeli","Çevrimdışı örnek"};
     const int Custom=3, Demo=4;
     string Model=>modelChoice==Custom?modelName:Models[modelChoice];
@@ -229,13 +230,13 @@ partial class Desktop {
             Draft.Clear();Sweep();
             Label("WorkTitle").Text="“"+text+"”";
             Yield();
-            Write(new{op="run",text,model=Model,spoken,front=before.ToInt64(),n=++serial});
+            Write(new{op="run",text,model=Model,spoken,pace,front=before.ToInt64(),n=++serial});
             return;
         }
         lastTask=text;overlay.Clear();
         string whole=Compose(text);
         Say("user",text);
-        var request=new{op="run",text=whole,model=Model,spoken,front=before.ToInt64(),n=++serial};
+        var request=new{op="run",text=whole,model=Model,spoken,pace,front=before.ToInt64(),n=++serial};
         sending=true;Draft.Clear();sending=false; // no empty draft: this one is about to be sent
         Sweep();
         if(child!=null)op="run"; // the engine that heard it; before the working view: it reads Running
@@ -367,13 +368,21 @@ partial class Desktop {
             for(int i=0,k=0;i<models.Items.Count;i++)
                 if(models.Items[i] is MenuItem m&&m.IsCheckable)m.IsChecked=k++==modelChoice;
         };
+        var speed=new MenuItem{Header="Hareket hızı"};
+        for(int i=0;i<Paces.Length;i++){
+            int j=i;
+            var item=new MenuItem{Header=Paces[i],IsCheckable=true};
+            item.Click+=(s,e)=>{pace=j;Save();};
+            speed.Items.Add(item);
+        }
+        speed.SubmenuOpened+=(s,e)=>{for(int i=0;i<Paces.Length;i++)((MenuItem)speed.Items[i]).IsChecked=i==pace;};
         var talk=new MenuItem{Header="Bas-konuş",IsCheckable=true};
         var local=new MenuItem{Header="Sesi bu bilgisayarda çöz (daha az doğru)",IsCheckable=true};
         menu.Opened+=(s,e)=>{talk.IsChecked=voice;local.IsChecked=offline;};
         local.Click+=(s,e)=>{offline=local.IsChecked;Save();};
         talk.Click+=(s,e)=>{voice=talk.IsChecked;Save();};
         void add(string header,Action a){var m=new MenuItem{Header=header};m.Click+=(s,e)=>a();menu.Items.Add(m);}
-        menu.Items.Add(models);menu.Items.Add(talk);menu.Items.Add(local);
+        menu.Items.Add(models);menu.Items.Add(speed);menu.Items.Add(talk);menu.Items.Add(local);
         add("Bağlantıyı denetle",()=>Start("account",new{op="account",model=Model}));
         add("Konuşmayı unut",ClearChat);
         add("Aklında tuttukları…",OpenMemory);
@@ -412,7 +421,7 @@ partial class Desktop {
         Preferences();
         try{
             Directory.CreateDirectory(Path.GetDirectoryName(prefs));
-            File.WriteAllText(prefs,json.Serialize(new{voice,offline,planner=modelChoice,name=modelName,left=composer.Left,top=composer.Top}));
+            File.WriteAllText(prefs,json.Serialize(new{voice,offline,pace,planner=modelChoice,name=modelName,left=composer.Left,top=composer.Top}));
         }catch(Exception){}
     }
     void Load(){
@@ -422,6 +431,7 @@ partial class Desktop {
         modelName=d.S("name");
         if(!System.Text.RegularExpressions.Regex.IsMatch(modelName,@"^[a-zA-Z0-9._-]{0,80}$"))modelName="";
         // "planner" replaces the old "model" key; anything unknown starts on the fastest model.
+        pace=int.TryParse(d.S("pace"),out int p)&&p>=0&&p<Paces.Length?p:0;
         modelChoice=int.TryParse(d.S("planner"),out int c)&&c>=0&&c<Models.Length&&(c!=Custom||modelName!="")?c:0;
         var area=SystemParameters.WorkArea;
         double left=d.N("left",double.NaN),top=d.N("top",double.NaN);

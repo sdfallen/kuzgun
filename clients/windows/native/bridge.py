@@ -35,7 +35,7 @@ BRIEF = ("You are a screen assistant: everything you show the user (say, answer,
 # Fewer turns: a quick model otherwise opens an app, ends the turn, waits a
 # turn, and opens it again.
 ONE_REPLY = ("Do the whole obvious sequence in one reply: open \"App\" then the clicks, type and press lines "
-             "it needs (Calculator: open \"Hesap Makinesi\" then type \"12*7=\"), and end that same reply with "
+             "it needs (Calculator: open \"Hesap Makinesi\" then type \"12*7=\", and no return after the =), and end that same reply with "
              "done \"...\" when the lines will finish the request (open an app, type a text, replace a text, "
              "calculate): you do not need to see the result first. Never send a reply that only waits. Never open an app "
              "that is already in front, and never open the same app twice. Do not end a reply with wait: "
@@ -187,6 +187,7 @@ paint black smooth 300 280 340 250 380 280 420 250
 The first is a line with corners (end at the first point to close it), smooth a curve. Plan the picture first: large, in proportion, parts that touch, details last. In Paint the brush is ready: click no tool and no colour, the words in the line do that ({colours}), and use colours unless the user wants a plain drawing. What is drawn later lies on top: large things first (sky, ground), details last. In another program click the colour, then draw."""
 REMEMBER = re.compile(r"(remember|forget) (.+)", re.I | re.S)
 WAIT = re.compile(r"wait (?:for (?P<what>.+)|until (?P<h>\d{1,2})[:.](?P<m>\d{2}).*|(?P<n>\d+) ?(?P<unit>second|minute|hour)s?)", re.I)
+PACES = (0, .4, 1.2)
 TYPING_S = 1.2  # the user has finished typing after this long without a key
 FIND_ON = re.compile(r"find (.+?) on (this site|https?://\S+)", re.I)
 SPOKEN = ("The request was spoken and written down by a small offline recognizer: words may be misheard, split or "
@@ -367,6 +368,7 @@ async def until_change(ring, seq, timeout):
 
 
 OFFICE_DIALOGS = ({"control", "h"}, {"control", "1"}, {"f5"})
+WAITED_S, TYPED_S, REACTS_S = .05, .4, .9
 DIALOG_S = 2.0  # one that Office opens for the first time comes from the disk
 FILE_DIALOGS = ({"control", "s"}, {"control", "o"}, {"control", "shift", "s"}, {"f12"})
 
@@ -502,6 +504,8 @@ async def run(ticket, prepared):
         shown = None  # the middle of the last thing marked on the screen
         slide_box = None  # see open()
         ink = None  # the colour picked last in Paint
+        waited = False  # the last line was a wait
+        pace = 0  # seconds before every step, for a user who wants to follow them
         # How a chess game ended: the model wrote its own done before the first move.
         game_over = None
 
@@ -650,10 +654,15 @@ async def run(ticket, prepared):
                 # The first slide got no subtitle: this is the next slide.
                 await self.execute(parse_line("press ctrl+return", index=cmd.index), frame)
                 return await self.execute(cmd, frame)
+            if cmd.verb in INPUT_VERBS - {"wait"}:
+                await asyncio.sleep(self.pace)
             before, front = ring.seq, winapps.foreground()
             result = await super().execute(cmd, frame)
+            self.waited = cmd.verb == "wait"
             if result.injected and cmd.verb == "press":
                 chord = chord_keys(cmd.args["keys"])
+                if chord == {"return"} and winapps._class(front) == "#32770":  # the next look is not at a dialog that is closing
+                    await asyncio.to_thread(winapps._wait, lambda: winapps.foreground() != front, REACTS_S)
                 if chord in OFFICE_DIALOGS and winapps._exe(winapps._pid(front)) in winapps.OFFICE:
                     await asyncio.to_thread(winapps._wait, lambda: winapps.foreground() != front, DIALOG_S)
                 elif chord & {"control", "option"}:  # the next line may be for what it opens
@@ -1125,7 +1134,15 @@ async def run(ticket, prepared):
                 "already done. Your lines that had not run yet were dropped; the last one may have run in part.")
 
         async def _settle(self):
-            return False if executor.just_read or ticket.changed.is_set() else await super()._settle()
+            if executor.just_read or ticket.changed.is_set():
+                return False
+            # How long the screen may take to show what the last line did, when nothing moves.
+            last = self._last_mutating_cmd
+            self.cfg.app_response_timeout_s = (
+                WAITED_S if executor.waited else
+                REACTS_S if last and (last.verb in ("click", "double", "el_press") or "return" in last.args.get("keys", ())) else
+                TYPED_S)
+            return await super()._settle()
 
         def _repeats(self, cmd):
             # Waiting once more is no third attempt at the same thing.
@@ -1157,6 +1174,7 @@ async def run(ticket, prepared):
                        on_capture_lost=lambda: stop.trigger("Görüntü kaybedildi."))
     trace("run: capturer")
     monitor = UserInputMonitor(stop)
+    executor.pace = PACES[min(int(req.get("pace") or 0), len(PACES) - 1)]
     executor.user_event_count = lambda: monitor.user_takeovers
     executing = None
     try:
