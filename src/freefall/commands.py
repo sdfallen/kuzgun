@@ -373,7 +373,7 @@ def parse_line(
     if re.match(r"(contents of \S|find .+ on (this site|https?:)|search the web for \S|wait (for|until) \S"
                 r"|wait \d+ ?(seconds?|minutes?|hours?)\b)", s):
         s = f'open "{s}"'
-    elif re.match(r"(2048 engine|sudoku \d|paint ([\w#]+ )*-?\d|(captions|notes) (off|[a-z]{2})\b)", s):
+    elif re.match(r"(2048 engine|tetris engine|sudoku \d|paint ([\w#]+ )*-?\d|(captions|notes) (off|[a-z]{2})\b)", s):
         s = f'open "{s}"'
     elif mark := re.fullmatch(r'(box|circle|ellipse|highlight|label) "([^"]*)" (#?\d[\d ]*?)( [^\d ].*)?', s):
         s = f'{mark[1]} {mark[3]}' + (mark[4] if '"' in (mark[4] or "") else f' "{mark[2]}"{mark[4] or ""}')  # the label came first

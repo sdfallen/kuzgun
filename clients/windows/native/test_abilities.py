@@ -312,3 +312,27 @@ def test_a_slow_window_keeps_its_last_list(monkeypatch):
     assert reader.list(5) is old and waited[-1] == 0
     title[0] = "Another picture"
     assert reader.list(5) is None
+
+
+def test_tetris_turns_and_drops_like_the_page():
+    import tetris
+    assert tetris.turn(((0, 1, 0), (1, 1, 1))) == ((0, 1), (1, 1), (0, 1))
+    assert sum(1 for _ in tetris.places("O")) == 9 and sum(1 for _ in tetris.places("T")) == 34
+    upright = [p for p in tetris.places("I") if len(p[2]) == 4]
+    assert len(upright) == 10 and min(p[1] for p in upright) == -4  # turned, it stands in the fifth column
+    board = [0] * 19 + [tetris.FULL ^ 1]
+    after, cleared, height = tetris.drop(board, [1, 1, 1, 1])
+    assert cleared == 1 and after == [0] * 17 + [1, 1, 1] and height == 1.5
+    turns, moves, after, cleared = tetris.choose(board, "I", "O")
+    assert cleared == 1 and (turns, moves) == (1, -4)
+    assert tetris.drop([1] * 20, [1]) is None
+
+
+def test_the_tetris_board_is_found_and_the_coming_piece_read():
+    import tetris
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (900, 700), (0, 150, 136))
+    d = ImageDraw.Draw(im)
+    d.rectangle((290, 90, 700, 560), fill=tetris.GROUND)
+    d.rectangle((300, 100, 527, 545), outline=(0, 0, 0), width=2)
+    assert tetris.find_board(im) == (300, 100, 1.0)

@@ -94,6 +94,8 @@ PUZZLES = ("Asked to play 2048: open \"https://play2048.co/\" (unless a 2048 boa
            "outer frame) and its 81 cells row by row, 0 for an empty one: sudoku 412 180 540 540 "
            "530070000 600195000 098000060 800060003 400803001 700020006 060000280 000419005 000080079\n"
            "Freefall solves it and fills it in. Read every digit with care: a wrong one is reported back to you.\n"
+           "Asked to play Tetris: open \"https://chvin.github.io/react-tetris/?lan=en\" (unless that page is already on the screen); "
+           "when its board is there write the one line tetris engine\nFreefall then plays by itself.\n"
            "Other games: send the next moves you are sure of together in one reply (press left, press up, ...), up to six, and "
            "do not stop or ask until the game is over or the user says so.")
 READING = ('Freefall can read things for you: the line open "contents of ..." gives you their text in the next turn, much '
@@ -693,7 +695,7 @@ async def run(ticket, prepared):
             key = winapps.fold(asked)
             if key == CHESS_ENGINE:
                 return await self.chess(res)
-            if key.startswith(("2048 engine", "sudoku ")):
+            if key.startswith(("2048 engine", "tetris engine", "sudoku ")):
                 return await self.puzzle(res, asked, frame)
             if stroke := pen.LINE.fullmatch(asked.strip()):
                 return await self.paint(res, stroke, frame)
@@ -1006,9 +1008,10 @@ async def run(ticket, prepared):
             return res
 
         async def puzzle(self, res, asked, frame):
-            """2048 or a Sudoku, played here from the screen."""
+            """2048, Tetris or a Sudoku, played here from the screen."""
             import mss
             import puzzles
+            import tetris
             from PIL import Image
             loop = asyncio.get_running_loop()
 
@@ -1036,6 +1039,8 @@ async def run(ticket, prepared):
                             gx, gy = m.to_global(x, y)
                             return gx - display.x, gy - display.y
                         return puzzles.play_sudoku(asked[6:], place, grab, click, press, stopped, step)
+                    if asked.lower().startswith("tetris"):
+                        return tetris.play(grab, click, press, stopped, step)
                     return puzzles.play_2048(grab, click, press, stopped, step, [int(n) for n in asked.split()[2:] if n.isdigit()])
             self.target = None
             emit("aside")

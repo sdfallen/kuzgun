@@ -239,6 +239,7 @@ TASKS = [
     ("fiyat", "about:blank", "Python'un en son sürümü hangisi, ne zaman çıktı? resmi sitesinden bak", lambda s: seen("python.org")),
     # A whole game on chess.com against its computer; minutes long, so only when named.
     ("oyun", "about:blank", "satranç oyna bakalım", lambda s: "kazandım" in s),
+    ("tetris", "about:blank", "tetris oyna", lambda s: "satır sildim" in s),
     ("2048", "about:blank", "2048 oyna", lambda s: "yaptım" in s),
     ("kapat", local + "text", "Chrome'u kapat", lambda s: not tabs()),
 ]

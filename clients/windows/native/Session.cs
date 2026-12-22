@@ -183,6 +183,7 @@ partial class Desktop {
         case "drag": return "Sürüklüyor…";
         case "wait": return rest=="user"?"Sıra sende":rest.StartsWith("until ")?"Bekliyor  "+rest.Substring(6):"Bekliyor";
         case "2048": return "2048 oynuyor  "+rest;
+        case "Tetris": return "Tetris oynuyor  "+rest+" satır";
         case "sudoku": return "Sudoku çözüyor  "+rest;
         case "chess": return "Satranç oynuyor  "+rest;
         case "read": return "Okuyor  "+rest;
