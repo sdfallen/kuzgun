@@ -2,6 +2,7 @@
 // Automation for the engine (uia.py). One request per stdin line, one JSON
 // line back, until stdin closes. Rects are physical screen pixels.
 //   list <id> <hwnd>   -> {"id":..,"ms":..,"els":[{"role","name","aid","x","y","w","h"}]}
+//   page <id> <hwnd>   -> {"id":..,"url","title","text","links":[[name, address]]} of the web page in it
 //   at <id> <x> <y>    -> {"id":..,"names":[name of the element there and its ancestors]}
 using System;
 using System.Collections.Generic;
@@ -28,7 +29,7 @@ static class Uia
         SetProcessDpiAwarenessContext(new IntPtr(-4)); // per-monitor v2: physical pixels
         Console.OutputEncoding = new System.Text.UTF8Encoding(false);
         Console.InputEncoding = new System.Text.UTF8Encoding(false);
-        var json = new JavaScriptSerializer();
+        var json = new JavaScriptSerializer { MaxJsonLength = 1 << 24 };
         var types = new List<Condition>();
         foreach (var t in Clickable) types.Add(new PropertyCondition(AutomationElement.ControlTypeProperty, t));
         var want = new AndCondition(new OrCondition(types.ToArray()),
@@ -49,6 +50,7 @@ static class Uia
             {
                 reply["id"] = long.Parse(parts[1]);
                 if (parts[0] == "list") reply["els"] = List(new IntPtr(long.Parse(parts[2])), want, cache, reply);
+                else if (parts[0] == "page") Page(new IntPtr(long.Parse(parts[2])), reply);
                 else if (parts[0] == "at") reply["names"] = At(double.Parse(parts[2]), double.Parse(parts[3]));
             }
             catch (Exception e) { reply["error"] = e.GetType().Name + ": " + e.Message; }
@@ -80,6 +82,34 @@ static class Uia
         }
         reply["ms"] = watch.ElapsedMilliseconds;
         return els;
+    }
+
+    /// The visible web page's document: all of its text, not only the part on the screen.
+    static void Page(IntPtr hwnd, Dictionary<string, object> reply)
+    {
+        var root = AutomationElement.FromHandle(hwnd);
+        var doc = root.FindFirst(TreeScope.Descendants, new AndCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document),
+            new PropertyCondition(AutomationElement.IsOffscreenProperty, false)));
+        if (doc == null) return;
+        object pattern;
+        reply["title"] = doc.Current.Name ?? "";
+        reply["url"] = doc.TryGetCurrentPattern(ValuePattern.Pattern, out pattern) ? ((ValuePattern)pattern).Current.Value ?? "" : "";
+        reply["text"] = doc.TryGetCurrentPattern(TextPattern.Pattern, out pattern)
+            ? ((TextPattern)pattern).DocumentRange.GetText(200000) ?? "" : "";
+        var links = new List<string[]>();
+        var cache = new CacheRequest { TreeScope = TreeScope.Element, AutomationElementMode = AutomationElementMode.None };
+        cache.Add(AutomationElement.NameProperty);
+        cache.Add(ValuePattern.ValueProperty);
+        using (cache.Activate())
+            foreach (AutomationElement e in doc.FindAll(TreeScope.Descendants,
+                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink)))
+            {
+                var to = e.GetCachedPropertyValue(ValuePattern.ValueProperty) as string;
+                if (!string.IsNullOrEmpty(to) && !string.IsNullOrEmpty(e.Cached.Name)) links.Add(new[] { e.Cached.Name, to });
+                if (links.Count >= 600) break;
+            }
+        reply["links"] = links;
     }
 
     static List<string> At(double x, double y)

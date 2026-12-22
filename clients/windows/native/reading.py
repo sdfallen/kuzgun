@@ -29,11 +29,66 @@ def _size(n: int) -> str:
     return f"{n} B" if n < 1024 else f"{n / 1024:.0f} KB" if n < 1 << 20 else f"{n / (1 << 20):.1f} MB"
 
 
+def pdf_pages(source, limit_s: float = 15.0) -> list[str]:
+    """The text of each page of a PDF (a path or a file object)."""
+    import pypdfium2
+    end, out = time.monotonic() + limit_s, []
+    pdf = pypdfium2.PdfDocument(source)
+    try:
+        for page in pdf:
+            out.append(page.get_textpage().get_text_bounded().replace("\r", ""))
+            if time.monotonic() > end:
+                break
+    finally:
+        pdf.close()
+    return out if any(p.strip() for p in out) else []
+
+
+def words_of(text: str) -> set[str]:
+    from winapps import fold
+    return {w for w in fold(text).split() if len(w) > 2 or any(c.isdigit() for c in w)}
+
+
+def passages(pages: list[str], words: set[str], limit: int) -> str:
+    """The parts of a long text that fit `words` best, in their order; rare
+    words count most. The beginning is always kept: it says what the text is."""
+    from winapps import fold
+    parts = []
+    for n, page in enumerate(pages, 1):
+        text = re.sub(r"[ \t]*\n\s*", "\n", page).strip()
+        while text:
+            cut = len(text) if len(text) <= 1000 else (text.rfind("\n", 500, 1000) + 1 or 1000)
+            parts.append((n, text[:cut]))
+            text = text[cut:]
+    folded = [fold(t) for _, t in parts]
+    weight = {w: 1 / h for w in words if (h := sum(w in t for t in folded))}
+    order = sorted(range(1, len(parts)), key=lambda i: -sum(v for w, v in weight.items() if w in folded[i]))
+    keep, left = {0} if parts else set(), limit - (len(parts[0][1]) if parts else 0)
+    for i in order:
+        if len(parts[i][1]) <= left:
+            keep.add(i)
+            left -= len(parts[i][1])
+    out, page = [], 0
+    for i in sorted(keep):
+        if len(pages) > 1 and parts[i][0] != page:
+            page = parts[i][0]
+            out.append(f"[page {page}]")
+        out.append(parts[i][1])
+    return "\n".join(out)
+
+
 def text_of(path: str, limit: int) -> str | None:
     """The start of a file as clean text; None when it holds no text."""
     from freefall.redact import redact_provider_text
     ext = os.path.splitext(path)[1].lower()
-    if ext in OFFICE:
+    if ext == ".pdf":
+        try:
+            text = "\n".join(pdf_pages(path, 3 if limit < WHOLE_FILE else 15))
+        except Exception:  # damaged or locked with a password
+            return None
+        if not text:
+            return None
+    elif ext in OFFICE:
         try:
             with zipfile.ZipFile(path) as z:
                 parts = [n for n in sorted(z.namelist()) if re.fullmatch(OFFICE[ext], n)]
@@ -46,7 +101,7 @@ def text_of(path: str, limit: int) -> str | None:
             data = f.read(limit * 4)
         if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
             text = data.decode("utf-16", "replace")
-        elif b"\0" in data or data[:5] == b"%PDF-":
+        elif b"\0" in data:
             return None
         else:
             try:
@@ -112,12 +167,19 @@ def folder(path: str) -> str:
     return "\n".join(out)
 
 
-def contents(path: str) -> str:
-    """For the planner. Raises OSError when `path` cannot be read."""
+def contents(path: str, words: set[str] = frozenset()) -> str:
+    """For the planner; of a long PDF the pages that fit `words`. Raises OSError when `path` cannot be read."""
     if os.path.isdir(path):
         return folder(path)
     if KEYS.search(os.path.basename(path)):
         return f'File "{path}" holds keys or passwords: not read.'
+    if path.lower().endswith(".pdf"):
+        try:
+            pages = pdf_pages(path)
+        except Exception:
+            pages = []
+        if sum(map(len, pages)) > WHOLE_FILE // 2:
+            return f'PDF "{path}", {len(pages)} pages. Passages that fit the request:\n{passages(pages, words, WHOLE_FILE // 2)}'
     text = text_of(path, WHOLE_FILE)
     if text is None:
         return f'File "{path}" ({_size(os.path.getsize(path))}) holds no plain text: open it and look at the screen.'

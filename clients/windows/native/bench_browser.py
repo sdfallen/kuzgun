@@ -97,8 +97,48 @@ q.oninput=list;list()</script>""",
 }
 
 
+def pdf(pages):
+    """A plain PDF with one line of text per entry of each page."""
+    objs = [b"<</Type/Catalog/Pages 2 0 R>>", None, b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    kids = []
+    for lines in pages:
+        text = b"BT /F1 12 Tf 60 760 Td 18 TL " + b" ".join(b"(" + x.encode("ascii") + b") Tj T*" for x in lines) + b" ET"
+        objs.append(b"<</Length %d>>stream\n%s\nendstream" % (len(text), text))
+        kids.append(len(objs) + 1)
+        objs.append(b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents %d 0 R/Resources<</Font<</F1 3 0 R>>>>>>" % len(objs))
+    objs[1] = b"<</Type/Pages/Count %d/Kids[%s]>>" % (len(kids), b" ".join(b"%d 0 R" % k for k in kids))
+    out, at = b"%PDF-1.4\n", []
+    for n, o in enumerate(objs, 1):
+        at.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (n, o)
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1) + b"".join(b"%010d 00000 n \n" % a for a in at)
+    return out + b"trailer<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF" % (len(objs) + 1, xref)
+
+
+MANUAL = pdf([[f"Zenta Z5 service manual, page {n}"] + (
+    ["Memory: 2 slots, DDR3L SO-DIMM 1600 MHz, maximum 12 GB in total.", "DDR4 modules do not fit."] if n == 47 else
+    [f"Section {n}: remove screw {n}.{i} and lift the cover carefully." for i in range(25)]) for n in range(1, 81)])
+PAGES["destek"] = """<title>Zenta Destek</title><h1>Zenta Destek</h1><p><a href="/destek-z3">Zenta Z3</a>
+<p><a href="/destek-z5">Zenta Z5</a><p><a href="/two">Hakkımızda</a>"""
+PAGES["destek-z5"] = """<title>Zenta Z5 destek</title><h1>Zenta Z5</h1><p>Sürücüler ve belgeler<p><a href="/z5-manual.pdf">
+Service manual (PDF)</a><p><a href="/two">Garanti</a>"""
+# A shop: twelve pages of goods, the price only on the goods' own page.
+for _n in range(1, 13):
+    PAGES[f"dukkan{_n}"] = f"<title>Dükkan sayfa {_n}</title><h1>Dükkan, sayfa {_n}/12</h1>" + "".join(
+        f'<p style="height:70px"><a href="/urun{_n}-{i}">{"Mavi çelik termos" if (_n, i) == (4, 7) else f"Ürün {_n}-{i}"}</a>'
+        for i in range(1, 11)) + (f'<p><a href="/dukkan{_n + 1}">Sonraki sayfa</a>' if _n < 12 else "")
+PAGES["urun4-7"] = "<title>Mavi çelik termos</title><h1>Mavi çelik termos</h1><p>Fiyat: 437 TL<p>Stokta 3 adet"
+
+
 class Pages(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/z5-manual.pdf":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/pdf")
+            self.end_headers()
+            self.wfile.write(MANUAL)
+            return
         body = PAGES.get(self.path.strip("/"))
         self.send_response(200 if body else 404)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -110,9 +150,15 @@ class Pages(http.server.BaseHTTPRequestHandler):
 
 
 def cdp(path, method="GET"):
-    req = urllib.request.Request(f"http://127.0.0.1:{PORT}/json/{path}", method=method)
-    with urllib.request.urlopen(req, timeout=5) as r:
-        data = r.read()
+    for host_ in ("127.0.0.1", "[::1]"):  # Chrome takes the second when the first is still in use
+        try:
+            req = urllib.request.Request(f"http://{host_}:{PORT}/json/{path}", method=method)
+            with urllib.request.urlopen(req, timeout=5) as r:
+                data = r.read()
+            break
+        except OSError:
+            if host_ != "127.0.0.1":
+                raise
     try:
         return json.loads(data)
     except ValueError:
@@ -170,6 +216,15 @@ TASKS = [
     ("kisi", local + "chat", "Poyraz'ı aç", lambda s: seen("SOHBET Poyraz")),
     ("mesaj", local + "chat", "Poyraz'a akşam geliyor musun yaz", lambda s: seen("MESAJ Poyraz", "geliyor musun")),
     ("ara", local + "home", "Poyraz'ın sohbetini aç", lambda s: seen("SOHBET Poyraz")),
+    # Reading: a fact deep in a PDF, a thing pages away, this PC.
+    ("belge", local + "destek", "Zenta Z5'e en fazla kaç GB ram takılıyor, DDR4 olur mu? Kılavuzuna bak", lambda s: "12" in s),
+    ("gez", local + "dukkan1", "bu sitede mavi termosu bul, fiyatı ne kadar?", lambda s: "437" in s and seen("urun4 7")),
+    ("pc", "about:blank", "bu bilgisayarın modeli ne, kaç ram yuvası boş?", lambda s: "ideapad" in s.lower() or "80QQ" in s),
+    # The real web; only when named.
+    ("ddr", "about:blank", "DDR4 ram takılan bir bilgisayara DDR3 ram takılabilir mi?", lambda s: "DDR3" in s),
+    ("win11", "about:blank", "bu bilgisayara Windows 11 kurulur mu?", lambda s: s),
+    ("maxram", "about:blank", "bilgisayarımın ramini en fazla kaça çıkarabilirim, hangi ramı almalıyım?", lambda s: "16" in s),
+    ("fiyat", "about:blank", "Python'un en son sürümü hangisi, ne zaman çıktı? resmi sitesinden bak", lambda s: seen("python.org")),
     # A whole game on chess.com against its computer; minutes long, so only when named.
     ("oyun", "about:blank", "satranç oyna bakalım", lambda s: "kazandım" in s),
     ("kapat", local + "text", "Chrome'u kapat", lambda s: not tabs()),
@@ -206,7 +261,7 @@ def main():
     try:
         # A name given more than once runs that often.
         for name, page, task, check in [t for t in TASKS for _ in range(sys.argv[1:].count(t[0]) or 1)]:
-            if name not in (sys.argv[1:] or [t[0] for t in TASKS if t[0] != "oyun"]):
+            if name not in (sys.argv[1:] or [t[0] for t in TASKS if t[0] not in ("oyun", "ddr", "win11", "maxram", "fiyat")]):
                 continue
             old = [t["id"] for t in tabs()]
             if old:
@@ -258,6 +313,8 @@ def main():
             total, good = total + 1, good + ok
             print(f"{'OK  ' if ok else 'FAIL'} {name:10} {took:5.1f}s first {begun or 0:4.1f}s turns {turns} "
                   f"{end[0]}: {end[1]}\n       {steps}", flush=True)
+            if said:
+                print("       said:", " / ".join(said)[:600], flush=True)
             if name == "satranc":
                 print("       ", [t["title"] for t in tabs()], "ms after the opponent's move", flush=True)
             if not ok:

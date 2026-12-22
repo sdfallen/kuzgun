@@ -155,6 +155,7 @@ partial class Desktop {
         case "drag": return "Sürüklüyor…";
         case "chess": return "Satranç oynuyor  "+rest;
         case "read": return "Okuyor  "+rest;
+        case "find": return "Araştırıyor  "+rest;
         case "open": return "Açıyor  "+rest.Trim('"');
         case "hold": case "release": return "Basılı tutuyor…";
         default: return line;

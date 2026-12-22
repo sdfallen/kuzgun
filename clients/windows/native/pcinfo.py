@@ -1,0 +1,144 @@
+"""What this computer is, as facts for the planner: model, board, processor,
+memory modules and slots, graphics, disks, Windows and what loads it now."""
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import shutil
+import string
+import subprocess
+import threading
+import time
+
+NO_WINDOW = 0x08000000
+FRESH_S = 86400  # the parts; the load is read each time
+# SMBIOS memory device type and Win32_PhysicalMemory form factor.
+MEMORY = {20: "DDR", 21: "DDR2", 22: "DDR2 FB-DIMM", 24: "DDR3 (or DDR3L, 1.35 V: Windows does not tell; look up the part number before advising a purchase)", 26: "DDR4", 27: "LPDDR", 28: "LPDDR2",
+          29: "LPDDR3", 30: "LPDDR4", 34: "DDR5", 35: "LPDDR5"}
+FORM = {8: "DIMM (desktop)", 12: "SO-DIMM (laptop)"}
+PARTS = r"""
+$ErrorActionPreference='SilentlyContinue'
+[Console]::OutputEncoding=[Text.Encoding]::UTF8
+function q($c,$p){@(Get-CimInstance $c | Select-Object $p)}
+@{ pc=q Win32_ComputerSystem Manufacturer,Model,SystemFamily,PCSystemType
+   product=q Win32_ComputerSystemProduct Version
+   board=q Win32_BaseBoard Manufacturer,Product
+   bios=q Win32_BIOS SMBIOSBIOSVersion,@{n='Date';e={$_.ReleaseDate.ToString('yyyy-MM-dd')}}
+   cpu=q Win32_Processor Name,NumberOfCores,NumberOfLogicalProcessors
+   slots=q Win32_PhysicalMemoryArray MemoryDevices,MaxCapacityEx
+   ram=q Win32_PhysicalMemory DeviceLocator,Manufacturer,PartNumber,Capacity,Speed,ConfiguredVoltage,SMBIOSMemoryType,FormFactor
+   gpu=q Win32_VideoController Name,DriverVersion,@{n='Date';e={$_.DriverDate.ToString('yyyy-MM-dd')}}
+   disk=@(Get-PhysicalDisk | Select-Object FriendlyName,@{n='Media';e={"$($_.MediaType)"}},@{n='Bus';e={"$($_.BusType)"}},Size)
+   net=@(Get-CimInstance Win32_NetworkAdapter -Filter 'PhysicalAdapter=1' | Select-Object Name)
+   os=q Win32_OperatingSystem Caption,Version,OSArchitecture
+   uefi=(Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control).PEFirmwareType
+   secure=(Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State).UEFISecureBootEnabled
+} | ConvertTo-Json -Depth 4 -Compress"""
+LOAD = r"""
+$ErrorActionPreference='SilentlyContinue'
+[Console]::OutputEncoding=[Text.Encoding]::UTF8
+$cpu=(Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average
+$top=Get-Process | Group-Object ProcessName | ForEach-Object {[pscustomobject]@{n=$_.Name;m=[int](($_.Group|Measure-Object WorkingSet64 -Sum).Sum/1MB)}} | Sort-Object m -Descending | Select-Object -First 8
+@{cpu=$cpu; top=@($top)} | ConvertTo-Json -Depth 3 -Compress"""
+_lock = threading.Lock()
+
+
+def _ask(script: str) -> dict:
+    out = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                         capture_output=True, timeout=25, creationflags=NO_WINDOW).stdout
+    return json.loads(out.decode("utf-8-sig") or "{}")
+
+
+def parts() -> dict:
+    """The hardware, kept on disk for a day like the Start-menu list."""
+    path = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Freefall", "pc.json")
+    with _lock:
+        try:
+            if time.time() - os.path.getmtime(path) < FRESH_S:
+                with open(path, encoding="utf-8") as f:
+                    return json.load(f)
+        except (OSError, ValueError):
+            pass
+        found = _ask(PARTS)
+        if found.get("pc"):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(found, f, ensure_ascii=False)
+        return found
+
+
+def warm() -> None:
+    threading.Thread(target=lambda: _quiet(parts), daemon=True).start()
+
+
+def _quiet(read):
+    try:
+        return read()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
+
+
+def _gb(n) -> str:
+    return f"{int(n or 0) / (1 << 30):.0f} GB"
+
+
+def describe(d: dict) -> list[str]:
+    d = {k: [v] if isinstance(v, dict) else v for k, v in d.items()}  # PowerShell unwraps lists of one
+
+    def one(key):
+        return (d.get(key) or [{}])[0]
+    pc, slots, ram = one("pc"), one("slots"), d.get("ram") or []
+    kind = {1: "desktop", 2: "laptop", 3: "workstation"}.get(pc.get("PCSystemType"), "computer")
+    out = [f"Model: {pc.get('Manufacturer')} {one('product').get('Version') or ''} {pc.get('Model')} ({kind})",
+           f"Mainboard: {one('board').get('Manufacturer')} {one('board').get('Product')}; BIOS "
+           f"{one('bios').get('SMBIOSBIOSVersion')} of {one('bios').get('Date')}, "
+           f"{'UEFI' if d.get('uefi') == 2 else 'legacy BIOS mode'}, secure boot {'on' if d.get('secure') and d.get('uefi') == 2 else 'off'}"]
+    out += [f"Processor: {c.get('Name')}, {c.get('NumberOfCores')} cores, {c.get('NumberOfLogicalProcessors')} threads"
+            for c in d.get("cpu") or []]
+    total = sum(int(m.get("Capacity") or 0) for m in ram)
+    top = f", at most {int(slots['MaxCapacityEx']) >> 20} GB by the BIOS" if slots.get("MaxCapacityEx") else ""
+    out.append(f"Memory: {_gb(total)} in {len(ram)} of {slots.get('MemoryDevices') or '?'} slots{top}")
+    for m in ram:
+        volts = f", {int(m['ConfiguredVoltage']) / 1000:g} V" if m.get("ConfiguredVoltage") else ""
+        out.append(f"  {m.get('DeviceLocator')}: {_gb(m.get('Capacity'))} "
+                   f"{MEMORY.get(m.get('SMBIOSMemoryType'), 'unknown type')} {FORM.get(m.get('FormFactor'), '')} "
+                   f"{m.get('Speed')} MHz{volts}, {m.get('Manufacturer')} {str(m.get('PartNumber') or '').strip()}")
+    out += [f"Graphics: {g.get('Name')}, driver {g.get('DriverVersion')} of {g.get('Date')}" for g in d.get("gpu") or []]
+    out += [f"Drive: {x.get('FriendlyName')}, {x.get('Media')} {x.get('Bus')}, {_gb(x.get('Size'))}" for x in d.get("disk") or []]
+    out += ["Network: " + ", ".join(n.get("Name") or "" for n in d.get("net") or [])]
+    out += [f"System: {one('os').get('Caption')} {one('os').get('Version')} {one('os').get('OSArchitecture')}"]
+    return out
+
+
+class _Memory(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+        (n, ctypes.c_ulonglong) for n in ("total", "free", "ptotal", "pfree", "vtotal", "vfree", "ext")]
+
+
+def now(load: dict) -> list[str]:
+    m = _Memory(size=ctypes.sizeof(_Memory))
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+    out = [f"Now: processor {load.get('cpu')}% busy, memory {m.load}% used ({_gb(m.free)} free)"]
+    for letter in string.ascii_uppercase:
+        if ctypes.windll.kernel32.GetDriveTypeW(letter + ":\\") == 3:
+            try:
+                use = shutil.disk_usage(letter + ":\\")
+                out.append(f"  {letter}: {_gb(use.free)} free of {_gb(use.total)}")
+            except OSError:
+                pass
+    if top := load.get("top"):
+        out.append("  most memory: " + ", ".join(f"{p['n']} {p['m']} MB" for p in top))
+    return out
+
+
+def facts() -> str:
+    load = {}
+    thread = threading.Thread(target=lambda: load.update(_quiet(lambda: _ask(LOAD))), daemon=True)
+    thread.start()
+    lines = describe(_quiet(parts))
+    thread.join(6)
+    return "\n".join(["This computer", *lines, *now(load),
+                      "These lines say what the PC has. Whether a part fits, what is the most it takes, what it can run or "
+                      "whether something is supported is not here: search with the model's name above (for its hardware: "
+                      "add \"hardware maintenance manual pdf\"; for software: the software's requirements) and read it."])

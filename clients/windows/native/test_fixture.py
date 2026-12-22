@@ -222,6 +222,37 @@ def test_folder_is_found_and_read(tmp_path, monkeypatch):
     assert isinstance(parse_line(r'open "C:\\Users\\me\\Desktop"'), Command)
 
 
+def test_pdf_passages_come_from_the_right_page():
+    import io
+    import bench_browser
+    import reading
+    pages = reading.pdf_pages(io.BytesIO(bench_browser.MANUAL))
+    assert len(pages) == 80
+    text = reading.passages(pages, reading.words_of("en fazla kaç GB memory DDR4"), 3000)
+    assert "[page 47]" in text and "maximum 12 GB" in text and "page 1\n" in text and len(text) < 3500
+
+
+def test_links_are_numbered():
+    import webpage
+    webpage._known.clear()
+    wrapped = "https://www.google.com/goto?url=CAES" + "x" * 300
+    lines = webpage._links("https://www.google.com/search?q=a", [
+        ["Görseller", "https://www.google.com/search?q=a&udm=2"], ["Kılavuz https://site.com", wrapped],
+        ["Bu sayfanın çevirisini yap", wrapped + "y"]], {"kilavuz"})
+    assert lines == ["link 1: Kılavuz https://site.com"] and webpage.address(1) == wrapped and webpage.address(2) is None
+    lines = webpage._links("https://a.com/x", [["Hakkında", "https://a.com/h"], ["Bellek", "https://a.com/bellek.pdf"]], {"bellek"})
+    assert lines[0].startswith("link 2: Bellek") and webpage.address(2).endswith("bellek.pdf")
+
+
+def test_pc_facts_are_words():
+    import pcinfo
+    text = "\n".join(pcinfo.describe(dict(
+        pc=dict(Manufacturer="LENOVO", Model="80QQ", PCSystemType=2), slots=[dict(MemoryDevices=2, MaxCapacityEx=16777216)],
+        ram=dict(DeviceLocator="B", Capacity=8589934592, Speed=2666, SMBIOSMemoryType=26, FormFactor=12))))
+    assert "80QQ (laptop)" in text and "8 GB in 1 of 2 slots, at most 16 GB" in text and "DDR4 SO-DIMM" in text
+    pcinfo.describe({})  # a PC that answers nothing
+
+
 def test_windows_prompt_has_open():
     from freefall.brain.prompt import system_prompt
     plain = system_prompt("pixels", platform="windows")

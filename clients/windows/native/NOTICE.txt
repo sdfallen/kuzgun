@@ -11,3 +11,7 @@ This build does not include Codex or account data.
 Stockfish 19, the Stockfish developers, GNU General Public License v3.
 https://github.com/official-stockfish/Stockfish
 Unmodified, run as a separate program; its licence and source code are in engine\stockfish.
+
+pypdfium2 5.16.0, pypdfium2 team, BSD-3-Clause or Apache License 2.0, with PDFium, The PDFium Authors, BSD-3-Clause.
+https://github.com/pypdfium2-team/pypdfium2
+Unmodified; licenses are in engine\pypdfium2-5.16.0.dist-info\licenses.
