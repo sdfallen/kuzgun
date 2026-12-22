@@ -17,6 +17,8 @@ import time
 DEFAULT_MODEL = "gpt-6.1-terra"
 EFFORT = "low"
 FPS = 5
+LONG_WAIT_MS = 2000  # a wait this long is for someone or something else: it ends when the screen changes
+QUIET_S = 0.5  # the change is over (a piece has landed) after this long without another
 # The words go onto the screen as one small pill, read at a glance: the planner
 # prompt's "full detail" answer card was made for a panel, not for this.
 BRIEF = ("You are a screen assistant: everything you show the user (say, answer, text, card, and the done "
@@ -46,6 +48,11 @@ FIND = ("In a browser, to reach something that is not on the screen but whose te
         "(open \"https://www.youtube.com/results?search_query=...\").")
 CONTROLS = ("When the context lists elements, use press #N and type #N for every control in the list, never its "
             "pixel coordinates. For a dropdown (combobox): press #N, type the option's name, press return.")
+WAITING = ("When the next step depends on someone or something else (an opponent's move, a download, an answer), "
+           "first look at this turn's screenshot: it may have happened already, then act on it. Only when it has "
+           "not, reply with the single line wait 10000: Freefall ends the wait as soon as the screen changes. "
+           "This is the one reply that may only wait; do not say that you are waiting. In a turn-based game, after "
+           "your own move play nothing until a new move of the other side is on the board.")
 SPOKEN = ("The request was spoken and written down by a small offline recognizer: words may be misheard, split or "
           "joined (\"yenibiris ekmeği acı\" is \"yeni bir sekme aç\"). Read it aloud in your head and do what the "
           "user most likely said, given the screen.")
@@ -194,6 +201,17 @@ async def instant(task):
     return bool(say)
 
 
+async def until_change(ring, seq, timeout):
+    """Until the screen has changed since frame `seq` (the one the model planned
+    on: what happened while it was thinking counts) and come to rest again."""
+    end = time.monotonic() + timeout
+    seen = await ring.wait_for(lambda f: f.changed and f.seq > seq, timeout)
+    end = min(end, time.monotonic() + 3)  # a video never rests
+    while seen and (left := end - time.monotonic()) > 0:
+        last = ring.seq
+        seen = await ring.wait_for(lambda f: f.changed and f.seq > last, min(QUIET_S, left))
+
+
 def look(req, provider):
     """The composer was opened: get ready for the task about to be typed or
     spoken. Nothing of the screen is sent; the model only gets a fixed line."""
@@ -232,13 +250,14 @@ async def run(req, prepared=None):
     from freefall.capture.backends import make_backend
     from freefall.capture.capturer import Capturer
     from freefall.capture.displays import pick_display
+    from freefall.capture.gate import ChangeGate
     from freefall.capture.ring import FrameRing
     from freefall.clock import SessionClock
     from freefall.commands import SHOW_VERBS
     from freefall.providers import chatgpt
     from freefall.safety import KillSwitch, SafetyGate
     trace("run: imports")
-    clock, stop, ring = SessionClock(), KillSwitch(), FrameRing(5)
+    clock, stop, ring = SessionClock(), KillSwitch(), FrameRing(8 * FPS)  # the frames of one model reply
     threading.Thread(target=listen, args=(stop,), daemon=True).start()
     display = pick_display(1)
 
@@ -296,6 +315,9 @@ async def run(req, prepared=None):
                      x=display.x, y=display.y, w=display.width_pt, h=display.height_pt)
             elif cmd.verb == "say":
                 emit("answer", text=cmd.args["text"])
+            if cmd.verb == "wait" and cmd.args["ms"] >= LONG_WAIT_MS and frame:
+                await until_change(ring, frame.seq, cmd.args["ms"] / 1000)
+                cmd = Command("wait", dict(ms=0), cmd.raw, cmd.index)
             result = await super().execute(cmd, frame)
             if result.injected and cmd.verb in INPUT_VERBS - {"wait"}:
                 emit("step", text=cmd.as_written[:500], at=pointer(result.events))
@@ -397,11 +419,11 @@ async def run(req, prepared=None):
                                      stop_at_done=True, windows_open=True,
                                      language="tr", platform="windows"))
     trace("run: executor+gate+brain")
-    brain.hints += [STAY_DONE, BRIEF, ONE_REPLY, SAVE, FIND, CONTROLS]
+    brain.hints += [STAY_DONE, BRIEF, ONE_REPLY, SAVE, FIND, CONTROLS, WAITING]
     if req.get("spoken"):
         brain.hints.append(SPOKEN)
     # A near-live feed: the brain sees an action's effect within a fifth of a second.
-    capture = Capturer(make_backend(), display, clock, ring, fps=FPS, max_edge=1280,
+    capture = Capturer(make_backend(), display, clock, ring, fps=FPS, max_edge=1280, gate=ChangeGate(local=True),
                        on_capture_lost=lambda: stop.trigger("Görüntü kaybedildi."))
     trace("run: capturer")
     monitor = UserInputMonitor(stop).start()

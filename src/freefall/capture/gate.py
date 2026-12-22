@@ -44,11 +44,22 @@ def diff_score(a: Image.Image | None, b: Image.Image) -> float:
     return float(ImageStat.Stat(ImageChops.difference(a, b)).mean[0])
 
 
+# `ChangeGate(local=True)`, in cells of the 96x60 thumbnail (about 13 px each on a
+# 1280 px frame). A caret or a clock digit touches one or two cells, a moved
+# chess piece ten or more.
+CELL_KEEP = 6  # gray levels in any one cell: the frame shows something new
+CELL_CHANGED, CELLS_CHANGED = 12, 6  # this many cells by this much: the screen changed
+
+
 class ChangeGate:
     """Keep a frame when it differs enough from the last kept frame, or when
-    `heartbeat_s` has passed so the model never works from a stale view."""
+    `heartbeat_s` has passed so the model never works from a stale view.
 
-    def __init__(self, threshold: float = 1.5, heartbeat_s: float = 2.0):
+    The mean over the whole screen misses a small change: a chess move scores
+    0.3. With `local`, single cells of the thumbnail count too."""
+
+    def __init__(self, threshold: float = 1.5, heartbeat_s: float = 2.0, local: bool = False):
+        self.local = local
         self.threshold = threshold
         self.heartbeat_s = heartbeat_s
         self.last_thumb: Image.Image | None = None
@@ -61,6 +72,10 @@ class ChangeGate:
         changed = score >= self.threshold
         heartbeat = self.last_kept_t is None or (t - self.last_kept_t) >= self.heartbeat_s
         keep = changed or heartbeat
+        if self.local and not changed:
+            cells = ImageChops.difference(self.last_thumb, th).histogram()
+            changed = sum(cells[CELL_CHANGED:]) >= CELLS_CHANGED
+            keep = keep or changed or any(cells[CELL_KEEP:])
         if keep:
             self.last_thumb = th
             self.last_kept_t = t

@@ -66,6 +66,21 @@ Sepete ekle</button></p>`)</script>""",
 `<button style="width:84px;height:30px;margin:2px" onclick="document.title='BASILDI ${i}';this.style.background='gold'">Öğe ${i}</button>`)</script>""",
     "text": """<title>Duyuru</title><h1>Duyuru</h1><p>Toplantı 14 Mart Cuma günü saat 15.30'da, B-204 numaralı
 salonda yapılacaktır.</p>""",
+    # A slow opponent on a small board: only one piece moves and a clock ticks. The title
+    # keeps how long each reply took after the opponent's move.
+    "chess": """<title>Satranç</title><style>#b{display:grid;grid-template-columns:repeat(8,62px);width:496px}
+#b button{height:62px;border:0;font-size:44px;line-height:1;padding:0}</style><div id=b></div><p id=c></p><script>
+let g=[..."♜♞♝♛♚♝♞♜♟♟♟♟♟♟♟♟"+" ".repeat(32)+"♙♙♙♙♙♙♙♙♖♘♗♕♔♗♘♖"],from=-1,last=[],mine=true,t=0,n=0,took=[],
+black=[[12,28],[1,18],[6,21],[11,19]],wait=[9000,14000,6000,3000],start=Date.now();
+const name=i=>"abcdefgh"[i%8]+(8-(i>>3)),white=x=>"♙♖♘♗♕♔".includes(x)&&x!=" ";
+function go(a,b){g[b]=g[a];g[a]=" ";last=[a,b];draw()}
+function hit(i){if(!mine)return;if(white(g[i])){from=i;return draw()}if(from<0)return;
+if(t)took.push(Date.now()-t);go(from,i);from=-1;mine=false;let k=n++;document.title="HAMLE "+n+" TEPKI "+took.join(",");
+if(k<4)setTimeout(()=>{go(...black[k]);t=Date.now();mine=true},wait[k])}
+function draw(){b.innerHTML="";g.forEach((x,i)=>{let e=document.createElement("button");e.textContent=x;
+e.ariaLabel=name(i)+" "+x;e.style.background=i==from?"#f6f669":last.includes(i)?"#cdd26a":((i>>3)+i)%2?"#739552":"#ebecd0";
+e.onclick=()=>hit(i);b.append(e)})}
+draw();setInterval(()=>c.textContent="Süre "+Math.floor((Date.now()-start)/1000),1000)</script>""",
     "two": """<title>İkinci sayfa</title><h1>İkinci sayfa</h1><p>Bu ikinci sayfadır.</p>""",
 }
 
@@ -137,6 +152,8 @@ TASKS = [
      "klasörüne freefall-deneme.txt adıyla kaydet", lambda s: "1200" in re.sub(r"[.\s]", "", saved_text())),
     # What the offline recognizer really heard for "yeni bir sekme aç, sonra hava durumunu ara".
     ("sesli", local + "two", "yenibiris ekmeği acı sonra hava durumları", lambda s: seen("hava durumu") and seen("/two")),
+    ("satranc", local + "chess", "bu satrançta beyazla oyna, rakip siyah kendi oynuyor. Sırayla 4 hamle yap",
+     lambda s: seen("HAMLE 4")),
     ("kapat", local + "text", "Chrome'u kapat", lambda s: not tabs()),
 ]
 
@@ -222,6 +239,8 @@ def main():
             total, good = total + 1, good + ok
             print(f"{'OK  ' if ok else 'FAIL'} {name:10} {took:5.1f}s first {begun or 0:4.1f}s turns {turns} "
                   f"{end[0]}: {end[1]}\n       {steps}", flush=True)
+            if name == "satranc":
+                print("       ", [t["title"] for t in tabs()], "ms after the opponent's move", flush=True)
             if not ok:
                 print("       left:", [(t["title"], t["url"][:120]) for t in tabs()], repr(saved_text()[:200]), flush=True)
             if os.path.exists(SAVED):

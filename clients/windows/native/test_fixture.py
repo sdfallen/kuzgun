@@ -85,6 +85,36 @@ def test_claude_cli_primed_before_the_task(tmp_path):
     assert asyncio.run(replies(True, True))[0] == ["message 1", "message 1"]
 
 
+def test_small_change_is_seen_and_ends_a_wait():
+    from PIL import Image, ImageDraw
+    from bridge import until_change
+    from freefall.capture.gate import ChangeGate
+    from freefall.capture.ring import FrameRing
+    from freefall.types import Frame
+
+    def screen(piece, caret=False):
+        im = Image.new("RGB", (1280, 720), (235, 236, 208))
+        ImageDraw.Draw(im).ellipse((300, piece, 340, piece + 50), fill=(40, 40, 40))
+        if caret:
+            ImageDraw.Draw(im).rectangle((900, 500, 901, 518), fill="black")
+        return im
+    gate = ChangeGate(local=True)
+    gate.check(screen(100), 0)
+    assert gate.check(screen(100), .2)[:2] == (False, False)
+    assert gate.check(screen(100, caret=True), .4)[:2] == (True, False)  # shown, but not a reaction
+    assert gate.check(screen(240, caret=True), .6)[:2] == (True, True)  # one chess piece moved
+
+    async def waited(at, seq=1, changed=True):
+        ring = FrameRing(8)
+        ring.push(Frame(b"", 1, 1, 0.0))
+        asyncio.get_running_loop().call_later(at, lambda: ring.push(Frame(b"", 1, 1, 1.0, changed=changed)))
+        t = time.monotonic()
+        await until_change(ring, seq, 1.5)
+        return time.monotonic() - t
+    assert .6 < asyncio.run(waited(.2)) < 1.1
+    assert asyncio.run(waited(.2, changed=False)) > 1.4  # a clock ticking does not end it
+
+
 def test_pointer_jitter_does_not_stop_typing():
     from freefall.act.interrupt import ESC_KEYCODE, UserInputMonitor
     from freefall.safety.killswitch import KillSwitch
