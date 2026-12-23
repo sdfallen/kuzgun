@@ -5,6 +5,7 @@
 //   list <id> <hwnd>   -> {"id":..,"ms":..,"els":[{"role","name","aid","x","y","w","h"}]}
 //   page <id> <hwnd>   -> {"id":..,"url","title","text","links":[[name, address]]} of the web page in it
 //   at <id> <x> <y>    -> {"id":..,"names":[name of the element there and its ancestors]}
+//   press <id> <hwnd> <name>|<name>... -> {"id":..,"pressed":true} after pressing the first control so named, on the screen or not
 //   goto <id> <hwnd> <text> -> {"id":..,"rect":[x,y,w,h]} after scrolling that text into view; no rect: not there
 using System;
 using System.Collections.Generic;
@@ -53,6 +54,7 @@ static class Uia
                 if (parts[0] == "list") reply["els"] = List(new IntPtr(long.Parse(parts[2])), want, cache, reply);
                 else if (parts[0] == "page") Page(new IntPtr(long.Parse(parts[2])), reply);
                 else if (parts[0] == "goto") Goto(new IntPtr(long.Parse(parts[2])), string.Join(" ", parts, 3, parts.Length - 3), reply);
+                else if (parts[0] == "press") Press(new IntPtr(long.Parse(parts[2])), string.Join(" ", parts, 3, parts.Length - 3).Split('|'), reply);
                 else if (parts[0] == "at") reply["names"] = At(double.Parse(parts[2]), double.Parse(parts[3]));
             }
             catch (Exception e) { reply["error"] = e.GetType().Name + ": " + e.Message; }
@@ -119,6 +121,21 @@ static class Uia
                 if (links.Count >= 600) break;
             }
         reply["links"] = links;
+    }
+
+    static void Press(IntPtr hwnd, string[] names, Dictionary<string, object> reply)
+    {
+        var root = AutomationElement.FromHandle(hwnd);
+        foreach (var name in names)
+            foreach (AutomationElement e in root.FindAll(TreeScope.Descendants,
+                     new PropertyCondition(AutomationElement.NameProperty, name, PropertyConditionFlags.IgnoreCase)))
+            {
+                object pattern;
+                if (!e.TryGetCurrentPattern(InvokePattern.Pattern, out pattern)) continue;
+                ((InvokePattern)pattern).Invoke();
+                reply["pressed"] = true;
+                return;
+            }
     }
 
     /// Scrolls a text of a page, document or list into view, wherever it is in there.

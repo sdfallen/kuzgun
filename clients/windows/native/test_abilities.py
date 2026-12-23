@@ -405,3 +405,39 @@ def test_files_are_moved_renamed_and_put_back(tmp_path, monkeypatch):
     for line in ('move "Downloads" to "Desktop"', 'move "Downloads/yok.txt" to "Desktop"'):
         with pytest.raises(OSError):
             do(line)
+
+
+def test_files_are_packed_converted_and_put_behind_the_desktop(tmp_path, monkeypatch):
+    import files
+    import winapps
+    from freefall.commands import parse_line
+    from PIL import Image
+    monkeypatch.setattr(winapps, "known_folder", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(winapps, "path_of", lambda text: None)
+    monkeypatch.setattr(files, "_did", [])
+    behind = ["old.jpg"]
+    monkeypatch.setattr(files, "_wallpaper", lambda path=None: behind.append(path) if path else behind[-1])
+    here = tmp_path / "Desktop"
+    (here / "Şiirler" / "iç").mkdir(parents=True)
+    (here / "Şiirler" / "iç" / "ağaç.txt").write_text("ağaç", encoding="utf-8")
+    for name, how in (("a.png", "RGBA"), ("b.png", "P")):
+        Image.new(how, (40, 30)).save(here / name)
+
+    def do(line):
+        return files.do(files.LINE.fullmatch(parse_line(line).args["text"]))
+    do('zip "Desktop/Şiirler" to "şiir"')
+    do('unzip "Desktop/şiir.zip"')
+    assert (here / "şiir" / "Şiirler" / "iç" / "ağaç.txt").read_text(encoding="utf-8") == "ağaç"
+    do('unzip "Desktop/şiir.zip" to "Documents/x"')
+    assert (tmp_path / "Documents" / "x" / "Şiirler").is_dir()
+    do('convert "Desktop/*.png" to "albüm.pdf"')
+    assert (here / "albüm.pdf").read_bytes().startswith(b"%PDF")
+    do('convert "Desktop/*.png" to "*.jpg"')
+    do('convert "Desktop/a.png" to "a.jpg"')
+    assert sorted(p.name for p in here.glob("*.jpg")) == ["a (2).jpg", "a.jpg", "b.jpg"]  # nothing was overwritten
+    with pytest.raises(OSError):
+        do('convert "Desktop/a.png" to "a.mp3"')
+    do('wallpaper "Desktop/a.png"')
+    assert behind[-1] == str(here / "a.png")
+    do("undo files")
+    assert behind[-1] == "old.jpg"

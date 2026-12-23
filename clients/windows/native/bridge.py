@@ -60,8 +60,13 @@ FIND = ("To reach something in a page, document or list that is not on the scree
 FILES = ('Files and folders are moved, copied, renamed and thrown away with one line each, at once and without opening a window: '
          'new folder "Documents/Faturalar", move "Downloads/*.jpg" "Downloads/*.png" to "Pictures/Telefon" (the folder is made '
          'when it is missing; * stands for any letters), copy "Desktop/a.txt" to "Documents", rename "Desktop/a.txt" to "b.txt", '
-         'recycle "Downloads/old.zip" (it goes to the recycle bin), undo files (takes the last such line back). Put all of them '
-         'and done in one reply. What the user named by its place needs no look first. Never drag files or use the menus of Explorer for this. When you must know first what is there '
+         'recycle "Downloads/old.zip" (it goes to the recycle bin), undo files (takes the last such line back), '
+         'zip "Documents/Faturalar" to "faturalar.zip", unzip "Downloads/oyun.zip" (also rar, 7z), convert "Desktop/*.jpg" "Desktop/*.png" to "album.pdf" '
+         '(pictures to jpg, png or one PDF; Word, Excel and PowerPoint files to PDF; a PDF to docx), wallpaper "Pictures/deniz.jpg", '
+         'save screenshot to "Desktop/ekran.png". A folder whose place the user did not say is written by its name alone '
+         '("Faturalar/*.pdf"): it is found. Put all of them '
+         'and done in one reply. What the user named by its place needs no look first. Never drag files or use the menus of '
+         'Explorer for this. When you must know first what is there '
          '("tidy up", "sort by kind", "the newest one"): open "contents of Downloads", then the lines in the next reply. '
          'Throw away only what the user named or described.')
 PC_SETTINGS = ("This PC's own settings are one line each and need no window: set volume 40 (or +10, -10), set mute on, "
@@ -291,7 +296,7 @@ LISTED = {
                         "this, not scroll X Y, for something whose words or name you know)",
     'open "Name"  ': '...\nopen "search the web for WORDS"   (every web search: in a new tab, and you get the results as text; never typed '
                      'into the address bar)\nplay "words"              (a song, music or video, on YouTube)\n'
-                     'move "Downloads/*.jpg" to "Pictures/Telefon"   (files; also copy, rename, recycle, new folder, undo files)\n'
+                     'move "Downloads/*.jpg" to "Pictures/Telefon"   (files; also copy, rename, recycle, new folder, zip, unzip, convert, undo files)\n'
                      "set volume 40  |  set brightness -15  |  set theme dark   (this PC; more of them below)",
     'answer "text"': 'answer "text"             (what the user wanted to know: plain sentences, \\n for new lines)',
 }

@@ -8,6 +8,7 @@ The user's own Chrome windows are hidden from the engine (host()), so a task
 cannot reach or close them.
 """
 import functools
+import glob
 import http.server
 import json
 import os
@@ -22,7 +23,9 @@ import urllib.parse
 import urllib.request
 
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../src")]
+import files  # noqa: E402
 import quick  # noqa: E402
+from PIL import Image  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(tempfile.gettempdir(), "freefall-bench")
@@ -202,6 +205,7 @@ def light():
         return winreg.QueryValueEx(key, "AppsUseLightTheme")[0]
 
 
+WALL = files._wallpaper()
 MESS = os.path.expanduser("~/Documents/freefall-deneme")
 
 
@@ -210,6 +214,9 @@ def mess():
     shutil.rmtree(MESS, ignore_errors=True)
     os.makedirs(MESS)
     for name in ("deniz.jpg", "kedi.png", "rapor.txt", "fatura.pdf", "butce.xlsx", "eski-kurulum.exe", "notlar.txt"):
+        if name.endswith((".jpg", ".png")):
+            Image.new("RGB", (640, 400), "steelblue").save(os.path.join(MESS, name))
+            continue
         with open(os.path.join(MESS, name), "w") as f:
             f.write(name)
 
@@ -303,6 +310,11 @@ TASKS = [
     ("duzenle", "about:blank", "freefall-deneme klasörü çok dağınık, dosyaları türlerine göre klasörlere ayır",
      lambda s: not {"deniz.jpg", "kedi.png", "fatura.pdf", "butce.xlsx"} & tree() and len(tree()) == 7),
     ("coz", "about:blank", "freefall-deneme klasöründeki eski kurulum dosyasını çöpe at", lambda s: "eski-kurulum.exe" not in tree() and len(tree()) == 6),
+    ("ziple", "about:blank", "Belgeler'deki freefall-deneme klasörünü ziple", lambda s: glob.glob(MESS + "*.zip")),
+    ("album", "about:blank", "Belgeler'deki freefall-deneme klasöründeki resimleri tek bir pdf yap adı albüm olsun", lambda s: "albüm.pdf" in tree()),
+    ("pdfyap", "about:blank", "freefall-deneme klasöründeki rapor dosyasını pdf'e çevir", lambda s: "rapor.pdf" in tree()),
+    ("duvar", "about:blank", "Belgeler'de freefall-deneme klasöründeki deniz resmini masaüstü arka planım yap", lambda s: files._wallpaper().endswith("deniz.jpg")),
+    ("ekran", "about:blank", "ekranın görüntüsünü alıp freefall-deneme klasörüne ekran.png diye kaydet", lambda s: "ekran.png" in tree()),
     ("tetris", "about:blank", "tetris oyna", lambda s: "satır sildim" in s),
     ("2048", "about:blank", "2048 oyna", lambda s: "yaptım" in s),
     ("kapat", local + "text", "Chrome'u kapat", lambda s: not tabs()),
@@ -339,9 +351,9 @@ def main():
     try:
         # A name given more than once runs that often.
         for name, page, task, check in [t for t in TASKS for _ in range(sys.argv[1:].count(t[0]) or 1)]:
-            if name not in (sys.argv[1:] or [t[0] for t in TASKS if t[0] not in ("oyun", "2048", "tetris", "tasi", "ad", "duzenle", "coz", "hatirlat", "wifi", "tablo", "resim", "karsilastir", "eposta", "hap", "gece", "kisayol", "parlak", "koyu", "mavi", "cal", "harita", "cevir", "urun", "klasor", "indirilen", "haber", "video", "ddr", "win11", "maxram", "fiyat")]):
+            if name not in (sys.argv[1:] or [t[0] for t in TASKS if t[0] not in ("oyun", "2048", "tetris", "ziple", "album", "pdfyap", "duvar", "ekran", "tasi", "ad", "duzenle", "coz", "hatirlat", "wifi", "tablo", "resim", "karsilastir", "eposta", "hap", "gece", "kisayol", "parlak", "koyu", "mavi", "cal", "harita", "cevir", "urun", "klasor", "indirilen", "haber", "video", "ddr", "win11", "maxram", "fiyat")]):
                 continue
-            if name in ("tasi", "ad", "duzenle", "coz"):
+            if name in ("tasi", "ad", "duzenle", "coz", "ziple", "album", "pdfyap", "duvar", "ekran"):
                 mess()
             old = [t["id"] for t in tabs()]
             if old:
@@ -410,6 +422,10 @@ def main():
         except OSError:
             pass
         close_test_apps(before)
+        if files._wallpaper() != WALL:
+            files._wallpaper(WALL)
+        for zipped in glob.glob(MESS + "*.zip"):
+            os.remove(zipped)
         shutil.rmtree(MESS, ignore_errors=True)
         server.shutdown()
         time.sleep(2)

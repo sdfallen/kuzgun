@@ -378,13 +378,15 @@ def parse_line(
         s = f'open "{s}"'
     elif mark := re.fullmatch(r'(box|circle|ellipse|highlight|label) "([^"]*)" (#?\d[\d ]*?)( [^\d ].*)?', s):
         s = f'{mark[1]} {mark[3]}' + (mark[4] if '"' in (mark[4] or "") else f' "{mark[2]}"{mark[4] or ""}')  # the label came first
-    elif do := re.fullmatch(r'(move|copy|rename|recycle|new folder) ((?:"[^"]+"[ ,]*)+?)(?: to "([^"]+)")?', s):
+    elif do := re.fullmatch(r'(move|copy|rename|recycle|new folder|zip|unzip|convert|wallpaper) ((?:"[^"]+"[ ,]*)+?)(?: to "([^"]+)")?', s):
         # Paths come with one backslash or two: slashes need neither.
         named, to = re.findall(r'"([^"]+)"', do[2]), do[3]
-        if not to and do[1] in ("move", "copy", "rename") and len(named) > 1:
+        if not to and do[1] in ("move", "copy", "rename", "zip", "convert") and len(named) > 1:
             to = named.pop()  # written without its "to"
         paths = " | ".join(named) + (f" > {to}" if to else "")
         s = f'open "files {do[1]} {re.sub(chr(92) * 4, "/", paths).replace(chr(92), "/")}"'
+    elif shot := re.fullmatch(r'save screenshot(?: to| as)? "([^"]+)"', s):
+        s = f'open "files save screenshot {re.sub(chr(92) * 4, "/", shot[1]).replace(chr(92), "/")}"'
     elif s == "undo files":
         s = 'open "files undo"'
     elif play := re.fullmatch(r'play (newest )?"(.+)"', s):
