@@ -322,18 +322,21 @@ TASKS = [
 
 
 def close_test_apps(before):
-    """Notepad and Calculator windows this bench opened, without saving."""
+    """Notepad, Calculator, Settings and folder windows this bench opened, without saving."""
     import winapps
     for hwnd, title, exe, pid in winapps.windows():
         if hwnd in before:
             continue
         if exe == "notepad.exe":
             subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
-        elif title in ("Hesap Makinesi", "Calculator"):
+        elif title in ("Hesap Makinesi", "Calculator", "Ayarlar", "Settings", "Adsız - Paint") or exe == "explorer.exe":
             winapps.user32.PostMessageW(hwnd, 0x10, 0, 0)
 
 
 def main():
+    if sys.argv[1:2] == ["--ask"]:  # any requests, to be judged by eye
+        TASKS[:] = [(f"ask{i}", "about:blank", text, lambda s: True) for i, text in enumerate(sys.argv[2:], 1)]
+        sys.argv[1:] = []
     import winapps
     from freefall._win32 import ensure_dpi_aware
     ensure_dpi_aware()
@@ -428,8 +431,11 @@ def main():
             os.remove(zipped)
         shutil.rmtree(MESS, ignore_errors=True)
         server.shutdown()
-        time.sleep(2)
-        shutil.rmtree(profile, ignore_errors=True)
+        for _ in range(20):  # Chrome lets go of its files one by one
+            shutil.rmtree(profile, ignore_errors=True)
+            if not os.path.exists(profile):
+                break
+            time.sleep(.5)
 
 
 if __name__ == "__main__":

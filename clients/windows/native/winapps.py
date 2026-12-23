@@ -348,6 +348,47 @@ def bring_front(hwnd: int, wait_s: float = SWITCH_WAIT_S) -> bool:
     return _wait(lambda: same_app(hwnd), wait_s)
 
 
+# Where a window goes, in halves of the free screen: from and to, across and down.
+SIDES = {"left": (0, 1, 0, 2), "right": (1, 2, 0, 2), "top": (0, 2, 0, 1), "bottom": (0, 2, 1, 2), "full": (0, 2, 0, 2),
+         "top left": (0, 1, 0, 1), "top right": (1, 2, 0, 1), "bottom left": (0, 1, 1, 2), "bottom right": (1, 2, 1, 2)}
+GRIDS = {1: ["full"], 2: ["left", "right"], 3: ["left", "top right", "bottom right"],
+         4: ["top left", "top right", "bottom left", "bottom right"]}
+
+
+def place(hwnd: int, side: str) -> None:
+    """Puts a window on its part of the screen, edge to edge, without its keys or the mouse."""
+    if side == "full":
+        user32.ShowWindow(hwnd, 3)
+        return
+    if user32.IsIconic(hwnd) or user32.IsZoomed(hwnd):
+        user32.ShowWindow(hwnd, SW_RESTORE)
+    free, seen = wintypes.RECT(), wintypes.RECT()
+    user32.SystemParametersInfoW(0x30, 0, ctypes.byref(free), 0)
+    x0, x1, y0, y1 = SIDES[side]
+    wide, high = (free.right - free.left) / 2, (free.bottom - free.top) / 2
+    want = [round(free.left + x0 * wide), round(free.top + y0 * high), round(free.left + x1 * wide), round(free.top + y1 * high)]
+    # A window's own frame is wider than what is seen of it: that much is given on top.
+    if ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(hwnd), 9, ctypes.byref(seen), ctypes.sizeof(seen)) == 0:
+        own = rect(hwnd)
+        want = [w + o - s for w, o, s in zip(want, own, (seen.left, seen.top, seen.right, seen.bottom), strict=True)]
+    user32.SetWindowPos(hwnd, None, want[0], want[1], want[2] - want[0], want[3] - want[1], 0x4 | 0x10)
+
+
+def arrange(names: list[str]) -> list[str]:
+    """Puts these windows, or all that are to be seen, beside each other. The names of those placed."""
+    if names:
+        found = [w for name in names if (w := find_window(name))]
+        shown = [(hwnd, title) for hwnd, title in found]
+    else:
+        shown = [(hwnd, title) for hwnd, title, _, _ in windows() if not user32.IsIconic(hwnd)]
+    shown = shown[:4]
+    for (hwnd, _), side in zip(shown, GRIDS.get(len(shown), []), strict=True):
+        place(hwnd, side)
+    for hwnd, _ in reversed(shown):
+        bring_front(hwnd, .3)
+    return [title for _, title in shown]
+
+
 def _wait(test, timeout_s: float) -> bool:
     end = time.monotonic() + timeout_s
     while True:

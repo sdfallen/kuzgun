@@ -54,6 +54,11 @@ FIND = ("To reach something in a page, document or list that is not on the scree
         "(open \"https://www.trendyol.com/sr?q=...\"). "
         "To play a song, a kind of music or a video: play \"its words\", and the newest video of a channel: "
         "play newest \"channel\" (it opens on YouTube and plays by itself; say done in the same reply). "
+        "An appointment: open \"https://calendar.google.com/calendar/render?action=TEMPLATE&text=NAME&dates="
+        "20270115T150000/20270115T160000\" shows it filled in, then press its save button. An e-mail: open "
+        "\"https://mail.google.com/mail/?view=cm&to=ADDRESS&su=SUBJECT&body=TEXT\" shows it written (%0A for a new line), "
+        "then its send button when the user said to send it. "
+        "A whole site in another language: open \"https://translate.google.com/translate?sl=auto&tl=tr&u=ADDRESS\". "
         "A way from one place to another, its time and distance: open \"https://www.google.com/maps/dir/FROM/TO/\", a place: "
         "open \"https://www.google.com/maps/search/PLACE\"; no done yet: the next reply reads the time and distance off "
         "the map and tells them.")
@@ -75,6 +80,8 @@ PC_SETTINGS = ("This PC's own settings are one line each and need no window: set
                "Freefall's own bar, the one the user writes to you in (\"çubuk\", \"hap\", \"yazdığım yer\", \"arayüzün\": always this "
                "one, never ask which): set pill background #1E3A8A, set pill text #FFFFFF, "
                "set pill default (how it came), and the shortcut that shows it: set pill shortcut ctrl+shift+space. "
+               "Windows are placed the same way: arrange windows (all that are to be seen, beside each other), "
+               "arrange \"Chrome\" \"Word\" (these two), arrange \"Chrome\" left (or right, top, bottom, top left, full). "
                "Every other setting has its page: open \"ms-settings:display\" (sound, network-wifi, bluetooth, "
                "printers, personalization-background, defaultapps, appsfeatures, windowsupdate, powersleep, dateandtime).")
 CONTROLS = ("When the context lists elements, use press #N and type #N for every control in the list, never its "
@@ -134,12 +141,14 @@ READING = ('Freefall can read things for you: the line open "contents of ..." gi
            "read at once; write the query like a person would, with the exact model or name, in the language that has the "
            "best sources; after | the facts you need.\n"
            "Use it whenever the request needs facts: never answer those from memory, from file names or from a list of "
-           "results, and never ask the user what you can look up.\n"
+           "results, and never ask the user what you can look up. No fact is needed, so answer in this very reply without "
+           "reading anything, for: a joke, a poem, a story, an idea, what to cook or do, advice, a text to write, a translation, "
+           "sums, the date and time, what a word or a thing means, and small talk.\n"
            "- When the page in front is about what was asked (its product, manual, shop), read this page first and follow "
            "its links before searching the web.\n"
            "- A question about a computer, its parts or what it can take, run or use (also when the user does not say "
            '\"my\"), or why it is slow, unless it names another model: read this PC first, once, then search the web for that '
-           "exact model, then answer. What this PC itself says (its parts, slots, free space) needs no search.\n"
+           "exact model, then answer. What this PC itself says (its parts, slots, free space, the biggest folders, the programs that use most memory) needs no search.\n"
            "- Other facts, prices, comparisons, news, weather, how-to: search the web, then answer.\n"
            '- Find something on a site or across its pages: open "find kablosuz kulaklık on this site" (or on an address; '
            "the words as that site writes them, only the ones that name the thing): "
@@ -218,6 +227,7 @@ PACES = (0, .4, 1.2)
 TYPING_S = 1.2  # the user has finished typing after this long without a key
 PILL = re.compile(r"set pill (?:background (?P<back>#[0-9a-f]{6})|text (?P<text>#[0-9a-f]{6})|(?P<reset>default)|"
                   r"shortcut (?P<keys>[a-z0-9+]+))", re.I)
+ARRANGE = re.compile(r"arrange (?:windows(?: (?P<names>.+))?|(?P<names1>.+) > (?P<side>full|left|right|(?:top|bottom)(?: left| right)?))", re.I)
 GAVE_UP = re.compile(r"(yapil|edil|bulun|acil|tasin|olus\w*|gonder\w*|kaydedil|tamamlan)amadi|(yapil|edil)emedi|edemedim|yapamadim|"
                      r"basarisiz|could ?n.?t|cannot|can t|failed|unable")
 PLAY = re.compile(r"play video (newest )?(.+)", re.I)
@@ -770,6 +780,23 @@ async def run(ticket, prepared):
                 self.just_read = True
                 res.posted_t, res.injected = self.clock.now(), True
                 return res
+            if tidy := ARRANGE.fullmatch(asked.strip()):
+                names = [n.strip() for n in (tidy["names"] or tidy["names1"] or "").split("|") if n.strip()]
+                if tidy["side"]:
+                    placed = await asyncio.to_thread(winapps.find_window, names[0])
+                    if placed:
+                        await asyncio.to_thread(winapps.place, placed[0], tidy["side"])
+                        await asyncio.to_thread(winapps.bring_front, placed[0])
+                else:
+                    placed = await asyncio.to_thread(winapps.arrange, names)
+                if not placed:
+                    res.error = f'no window for "{asked}" is open. {SOFT}'
+                    return res
+                emit("step", text="set Pencereler yerleştirildi")
+                brain.feedback.append(f"Done: {placed[1] if tidy['side'] else ', '.join(placed)} placed.")
+                self.just_read = True
+                res.posted_t, res.injected = self.clock.now(), True
+                return res
             if pill := PILL.fullmatch(asked.strip()):
                 emit("look", back=pill["back"] or "", text=pill["text"] or "", reset=pill["reset"] or "", keys=(pill["keys"] or "").lower())
                 emit("step", text="set Freefall ayarlandı")
@@ -853,8 +880,9 @@ async def run(ticket, prepared):
                     emit("step", text="read duyulanlar")
                     text = captions.captions.transcript() or "Nothing was heard yet."
                 elif key in ("this pc", "this computer", "bu bilgisayar"):
-                    emit("step", text="read bu bilgisayarın özellikleri")
-                    text = await asyncio.to_thread(pcinfo.facts)
+                    disk = bool(re.search(r"\b(disk|yer|depolama|dolu|alan|storage|space)", winapps.fold(asked(task))))
+                    emit("step", text="read " + ("diskteki klasörler" if disk else "bu bilgisayarın özellikleri"))
+                    text = await asyncio.to_thread(pcinfo.facts, disk)
                 elif this_page or re.match(r"(https?://|www\.)", name, re.I):
                     url = "https://" + name if name and name.lower().startswith("www.") else name
                     if url and not number:

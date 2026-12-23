@@ -163,6 +163,51 @@ def now(load: dict) -> list[str]:
     return out
 
 
+def _size(path: str, end: float) -> tuple[int, bool]:
+    """Bytes under `path`, and whether all of it was seen before `end`."""
+    total, todo = 0, [path]
+    while todo:
+        if time.monotonic() > end:
+            return total, False
+        try:
+            with os.scandir(todo.pop()) as inside:
+                for e in inside:
+                    try:
+                        if e.is_symlink() or e.is_junction():
+                            continue
+                        if e.is_dir(follow_symlinks=False):
+                            todo.append(e.path)
+                        else:
+                            total += e.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass  # not this user's to read
+    return total, True
+
+
+def space(seconds: float = 15.0) -> list[str]:
+    """What takes the room on the Windows drive: its biggest folders, one level below the crowded ones."""
+    from concurrent.futures import ThreadPoolExecutor
+    home, drive = os.path.expanduser("~"), os.environ.get("SystemDrive", "C:") + "\\"
+    crowded = [drive, home, *(os.path.join(home, "AppData", n) for n in ("Local", "Roaming")),
+               *(os.environ.get(n, "") for n in ("ProgramFiles", "ProgramFiles(x86)", "ProgramData"))]
+    inner = {os.path.normcase(p) for p in [*crowded, os.path.join(drive, "Users"), os.path.join(home, "AppData")]}
+    tops = []
+    for base in filter(None, crowded):
+        try:
+            tops += [e.path for e in os.scandir(base) if e.is_dir(follow_symlinks=False) and not e.is_junction()
+                     and os.path.normcase(e.path) not in inner]
+        except OSError:
+            pass
+    end = time.monotonic() + seconds
+    with ThreadPoolExecutor(24) as pool:
+        sizes = list(zip(tops, pool.map(lambda p: _size(p, end), tops), strict=True))
+    sizes.sort(key=lambda s: -s[1][0])
+    return ["Biggest folders on " + drive + " (+ means: at least this much, not counted to the end):"] + \
+        [f"  {_gb(n)}{'' if whole else '+'}  {path}" for path, (n, whole) in sizes[:20]]
+
+
 def network() -> list[str]:
     """The Wi-Fi network by name and strength, and the address on it."""
     out = []
@@ -178,8 +223,10 @@ def network() -> list[str]:
     return out
 
 
-def facts() -> str:
+def facts(disk: bool = False) -> str:
+    """disk: what fills it was asked too, which takes its time to count."""
     import quick
     return "\n".join(["This computer", *describe(_quiet(parts)), *now(_quiet(load)), *(_quiet(network) or []), quick.battery(),
+                      *(space() if disk else []),
                       "These lines say what the PC has. Whether a part fits, what is the most it takes, what it can run or "
                       "whether something is supported is not here: search the web for the model's name above and that question."])

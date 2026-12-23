@@ -280,7 +280,9 @@ def research(url: str, words: set[str], stopped) -> str:
     end = time.monotonic() + READ_S
     while time.monotonic() < end and not stopped() and not all(p.get("done") for p in pages.values()):
         time.sleep(.05)
-        if sum(bool(p.get("done") and says(p)) for p in pages.values()) >= 6:
+        here = [bool(p.get("done") and says(p)) for p in pages.values()]
+        # Enough to answer from: six of them, or the first ones the engine found best.
+        if sum(here) >= 6 or sum(here) >= 4 and sum(here[:4]) >= 3 and time.monotonic() - listed > .6:
             break
     stems = {_stem(w) for w in words}
 

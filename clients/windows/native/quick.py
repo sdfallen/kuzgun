@@ -306,6 +306,11 @@ def _clock(press):
     return time.strftime("Saat %H.%M.")
 
 
+def _side_by_side(press):
+    import winapps
+    return f"{len(placed)} pencere yan yana." if (placed := winapps.arrange([])) else None
+
+
 PHRASES = {
     **dict.fromkeys(("sesi ac", "sesi yukselt", "sesi artir", "sesi arttir", "sesi biraz ac", "ses ac"),
                     _volume(lambda v: v + VOLUME_STEP)),
@@ -326,6 +331,8 @@ PHRASES = {
     **dict.fromkeys(("ileri git",), _chord("alt+right", "İleri gidildi.", browser=True)),
     **dict.fromkeys(("sayfayi yenile", "yenile"), _chord("ctrl+r", "Yenilendi.", browser=True)),
     **dict.fromkeys(("masaustunu goster", "masaustune don"), _chord("win+d", "Masaüstü.")),
+    **dict.fromkeys(("pencereleri yan yana diz", "pencereleri yan yana koy", "ekrandaki pencereleri yan yana diz", "pencereleri diz",
+                     "acik pencereleri yan yana diz"), _side_by_side),
     **dict.fromkeys(("ekran goruntusu al",), _keys("Resimler klasörüne kaydedildi.", VK_WIN, VK_PRINT)),
     **dict.fromkeys(("pencereyi kucult", "bu pencereyi kucult"), _window(SW_MINIMIZE, "Küçültüldü.")),
     **dict.fromkeys(("pencereyi buyut", "bu pencereyi buyut", "tam ekran yap"), _window(SW_MAXIMIZE, "Büyütüldü.")),

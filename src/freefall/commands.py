@@ -387,6 +387,9 @@ def parse_line(
         s = f'open "files {do[1]} {re.sub(chr(92) * 4, "/", paths).replace(chr(92), "/")}"'
     elif shot := re.fullmatch(r'save screenshot(?: to| as)? "([^"]+)"', s):
         s = f'open "files save screenshot {re.sub(chr(92) * 4, "/", shot[1]).replace(chr(92), "/")}"'
+    elif tidy := re.fullmatch(r'arrange (?:windows|((?:"[^"]+"[ ,]*)+?)(?: (?:to )?(full|left|right|(?:top|bottom)(?: left| right)?))?)', s):
+        names = " | ".join(re.findall(r'"([^"]+)"', tidy[1] or ""))
+        s = f'open "arrange {names} > {tidy[2]}"' if tidy[2] else f'open "arrange windows {names}'.rstrip() + '"'
     elif s == "undo files":
         s = 'open "files undo"'
     elif play := re.fullmatch(r'play (newest )?"(.+)"', s):

@@ -441,3 +441,12 @@ def test_files_are_packed_converted_and_put_behind_the_desktop(tmp_path, monkeyp
     assert behind[-1] == str(here / "a.png")
     do("undo files")
     assert behind[-1] == "old.jpg"
+
+
+def test_windows_are_placed_by_one_line():
+    from bridge import ARRANGE
+    from freefall.commands import parse_line
+    for line, names, side in (("arrange windows", None, None), ('arrange "Chrome" "Not Defteri"', "Chrome | Not Defteri", None),
+                              ('arrange "Chrome" left', "Chrome", "left"), ('arrange "Not Defteri" to top right', "Not Defteri", "top right")):
+        got = ARRANGE.fullmatch(parse_line(line).args["text"])
+        assert (got["names"] or got["names1"], got["side"]) == (names, side), line
