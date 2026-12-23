@@ -127,7 +127,11 @@ def _brief(path: str, limit: int) -> str | None:
 
 
 def folder(path: str) -> str:
-    end, seen, files, lines = time.monotonic() + WALK_S, 0, [], []
+    import winapps
+    # Of Documents, Downloads... the names tell enough: what lies there has nothing in common.
+    big = os.path.normcase(os.path.normpath(path)) in {os.path.normcase(os.path.normpath(winapps.known_folder(n)))
+                                                       for n in ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos")}
+    end, seen, files, lines = time.monotonic() + (WALK_S / 2 if big else WALK_S), 0, [], []
     for base, dirs, names in os.walk(path):
         rel = os.path.relpath(base, path)
         depth = 0 if rel == "." else rel.count(os.sep) + 1
@@ -155,6 +159,8 @@ def folder(path: str) -> str:
             f"{name} ({_size(size)})" for _, size, name in sorted(known, key=lambda k: -k[1])[:5]))
     end = time.monotonic() + HEADS_S
     out = [f'Folder "{path}"', *lines[:62]]
+    if big:
+        return "\n".join(out + ["(What is in the files was not read. For one of them or a folder in here: open its contents.)"])
     left = TOTAL - sum(map(len, out))
     for data, depth, _, _, file in sorted(files):
         if left < 200 or time.monotonic() > end:

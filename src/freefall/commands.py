@@ -113,7 +113,7 @@ MIN_COPY_PX = 8  # copy X Y W H: smaller than this is a slip, not a picture
 MAX_TYPE_CHARS = 2_000
 MAX_POINT_CHARS = 200
 MAX_OPEN_CHARS = 200
-MAX_STROKE_CHARS = 2_000  # a paint line with its points
+MAX_STROKE_CHARS = 2_000  # a paint line with its points, a files line with its paths
 MAX_LABEL_CHARS = 120
 MAX_ELEMENT_ID = 100_000
 _ELEMENT = re.compile(r"#(\d{1,6})\b(.*)$", re.S)
@@ -378,6 +378,15 @@ def parse_line(
         s = f'open "{s}"'
     elif mark := re.fullmatch(r'(box|circle|ellipse|highlight|label) "([^"]*)" (#?\d[\d ]*?)( [^\d ].*)?', s):
         s = f'{mark[1]} {mark[3]}' + (mark[4] if '"' in (mark[4] or "") else f' "{mark[2]}"{mark[4] or ""}')  # the label came first
+    elif do := re.fullmatch(r'(move|copy|rename|recycle|new folder) ((?:"[^"]+"[ ,]*)+?)(?: to "([^"]+)")?', s):
+        # Paths come with one backslash or two: slashes need neither.
+        named, to = re.findall(r'"([^"]+)"', do[2]), do[3]
+        if not to and do[1] in ("move", "copy", "rename") and len(named) > 1:
+            to = named.pop()  # written without its "to"
+        paths = " | ".join(named) + (f" > {to}" if to else "")
+        s = f'open "files {do[1]} {re.sub(chr(92) * 4, "/", paths).replace(chr(92), "/")}"'
+    elif s == "undo files":
+        s = 'open "files undo"'
     elif play := re.fullmatch(r'play (newest )?"(.+)"', s):
         s = f'open "play video {play[1] or ""}{play[2]}"'
     elif to := re.fullmatch(r'(scroll to|remember|forget) "(.+)"', s):
@@ -446,7 +455,7 @@ def parse_line(
         if verb == "point" and not (text.strip() and len(text) <= MAX_POINT_CHARS and text.isprintable()):
             return bad(f"point needs one short instruction (1-{MAX_POINT_CHARS} printable chars)")
         if verb == "open":
-            if not (text.strip() and len(text) <= (MAX_STROKE_CHARS if text.startswith("paint ") else MAX_OPEN_CHARS) and text.isprintable()):
+            if not (text.strip() and len(text) <= (MAX_STROKE_CHARS if text.startswith(("paint ", "files ")) else MAX_OPEN_CHARS) and text.isprintable()):
                 return bad(f"open needs an app, folder or link (1-{MAX_OPEN_CHARS} printable chars)")
             if error := link_error(text):
                 return bad(error)

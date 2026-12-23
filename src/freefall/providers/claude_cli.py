@@ -264,7 +264,8 @@ class ClaudeCLIProvider:
         priming, self._priming, self._primed_at = self._priming, None, 0.0
         if priming is not None:
             try:  # its reply must be read before the turn's own
-                await asyncio.wait_for(priming, PRIME_WAIT_S)
+                async with asyncio.timeout(PRIME_WAIT_S):
+                    await priming
             except Exception as exc:
                 _trace(f"claude-cli: warm-up failed ({exc!r})")
                 if self._spare is not None:
@@ -345,7 +346,8 @@ def _kill(proc: asyncio.subprocess.Process) -> None:
 
     async def reap() -> None:
         try:
-            await asyncio.wait_for(proc.wait(), 5)
+            async with asyncio.timeout(5):
+                await proc.wait()
         except Exception:
             try:
                 proc.kill()
@@ -364,7 +366,8 @@ async def close_all() -> None:
         _kill(proc)
     for proc in procs:
         try:
-            await asyncio.wait_for(proc.wait(), 6)
+            async with asyncio.timeout(6):
+                await proc.wait()
         except Exception:
             try:
                 proc.kill()

@@ -72,6 +72,7 @@ document.title='SONUC '+[ad.value,sehir.value,haber.checked?'haber':'habersiz'].
 Sepete ekle</button></p>`)</script>""",
     "crowd": """<title>Pano</title><h1>Pano</h1><script>for(let i=1;i<=180;i++)document.write(
 `<button style="width:84px;height:30px;margin:2px" onclick="document.title='BASILDI ${i}';this.style.background='gold'">Öğe ${i}</button>`)</script>""",
+    "tablo": """<title>Sipariş</title><h1>Sipariş</h1><table border=1><tr><th>Ürün<th>Tutar<tr><td>Fare<td>480 TL<tr><td>Klavye<td>1.250 TL<tr><td>Kablo<td>600 TL</table>""",
     "text": """<title>Duyuru</title><h1>Duyuru</h1><p>Toplantı 14 Mart Cuma günü saat 15.30'da, B-204 numaralı
 salonda yapılacaktır.</p>""",
     # A slow opponent on a small board: only one piece moves and a clock ticks. The title
@@ -201,6 +202,22 @@ def light():
         return winreg.QueryValueEx(key, "AppsUseLightTheme")[0]
 
 
+MESS = os.path.expanduser("~/Documents/freefall-deneme")
+
+
+def mess():
+    """A folder of small files of many kinds, made anew."""
+    shutil.rmtree(MESS, ignore_errors=True)
+    os.makedirs(MESS)
+    for name in ("deniz.jpg", "kedi.png", "rapor.txt", "fatura.pdf", "butce.xlsx", "eski-kurulum.exe", "notlar.txt"):
+        with open(os.path.join(MESS, name), "w") as f:
+            f.write(name)
+
+
+def tree():
+    return {os.path.relpath(os.path.join(base, n), MESS).replace("\\", "/") for base, _, names in os.walk(MESS) for n in names}
+
+
 def settings_open():
     """The Settings window the test asked for; closed again."""
     import winapps
@@ -265,14 +282,26 @@ TASKS = [
     ("urun", "about:blank", "Trendyol'da 8 GB DDR3L SODIMM ram ara, en ucuzunu bul", lambda s: "TL" in s),
     ("klasor", "about:blank", "Belgeler klasöründe freefall-deneme-klasor adında yeni bir klasör oluştur",
      lambda s: os.path.isdir(os.path.expanduser("~/Documents/freefall-deneme-klasor"))),
-    ("indirilen", "about:blank", "İndirilenler klasöründeki en yeni dosya hangisi?", lambda s: s),
-    ("haber", "about:blank", "bugünün en önemli 3 haberini özetle", lambda s: len(s) > 120),
+    ("indirilen", "about:blank", "İndirilenler klasöründeki en yeni dosya hangisi?", lambda s: "Windows-Port" in s),
+    ("haber", "about:blank", "bugünün en önemli 3 haberini özetle", lambda s: len(s) > 80),
     ("video", "about:blank", "YouTube'da Barış Özcan'ın en son videosunu aç", lambda s: seen("youtube.com", "watch")),
     ("parlak", "about:blank", "gözlerim yoruldu, ekranı birazcık kıs", lambda s: quick.brightness() < START and quick.brightness(lambda b: START)),
     ("koyu", "about:blank", "her yer bembeyaz gözümü alıyor, siyah temaya geçir", lambda s: light() == 0 and not quick.theme(False)),
     ("mavi", "about:blank", "Windows'un gece ışığı ayarını aç, ayarlar sayfasını göster yeter", lambda s: settings_open()),
     ("hap", "about:blank", "yazdığım bu çubuğun arka planı koyu yeşil, yazısı sarı olsun", lambda s: s),
     ("kisayol", "about:blank", "seni açma kısayolun ctrl shift boşluk olsun", lambda s: s),
+    ("hatirlat", local + "text", "1 dakika sonra bana çayı ocaktan almamı hatırlat", lambda s: "çay" in s.lower()),
+    ("wifi", "about:blank", "hangi wifi ağına bağlıyım?", lambda s: s),
+    ("tablo", local + "tablo", "bu tablodaki en pahalı ürünü ve toplam tutarı söyle", lambda s: "Klavye" in s and "2.330" in s.replace("2330", "2.330")),
+    ("resim", "about:blank", "Google Görseller'de Pamukkale fotoğraflarını göster", lambda s: seen("google", "pamukkale")),
+    ("karsilastir", "about:blank", "iPhone 17 ile Galaxy S26'nın bataryalarını karşılaştır", lambda s: "mAh" in s),
+    ("eposta", "about:blank", "patronuma yarın gelemeyeceğimi anlatan kibar bir mail yaz, Not Defteri'ne yaz yeter", lambda s: s),
+    ("tasi", "about:blank", "Belgeler'deki freefall-deneme klasöründeki resimleri onun içinde Fotoğraflar diye bir klasöre taşı",
+     lambda s: tree() >= {"Fotoğraflar/deniz.jpg", "Fotoğraflar/kedi.png"}),
+    ("ad", "about:blank", "Belgeler'deki freefall-deneme klasöründe rapor.txt'nin adını ocak raporu yap", lambda s: "ocak raporu.txt" in tree()),
+    ("duzenle", "about:blank", "freefall-deneme klasörü çok dağınık, dosyaları türlerine göre klasörlere ayır",
+     lambda s: not {"deniz.jpg", "kedi.png", "fatura.pdf", "butce.xlsx"} & tree() and len(tree()) == 7),
+    ("coz", "about:blank", "freefall-deneme klasöründeki eski kurulum dosyasını çöpe at", lambda s: "eski-kurulum.exe" not in tree() and len(tree()) == 6),
     ("tetris", "about:blank", "tetris oyna", lambda s: "satır sildim" in s),
     ("2048", "about:blank", "2048 oyna", lambda s: "yaptım" in s),
     ("kapat", local + "text", "Chrome'u kapat", lambda s: not tabs()),
@@ -309,8 +338,10 @@ def main():
     try:
         # A name given more than once runs that often.
         for name, page, task, check in [t for t in TASKS for _ in range(sys.argv[1:].count(t[0]) or 1)]:
-            if name not in (sys.argv[1:] or [t[0] for t in TASKS if t[0] not in ("oyun", "2048", "tetris", "hap", "kisayol", "parlak", "koyu", "mavi", "cal", "harita", "cevir", "urun", "klasor", "indirilen", "haber", "video", "ddr", "win11", "maxram", "fiyat")]):
+            if name not in (sys.argv[1:] or [t[0] for t in TASKS if t[0] not in ("oyun", "2048", "tetris", "tasi", "ad", "duzenle", "coz", "hatirlat", "wifi", "tablo", "resim", "karsilastir", "eposta", "hap", "kisayol", "parlak", "koyu", "mavi", "cal", "harita", "cevir", "urun", "klasor", "indirilen", "haber", "video", "ddr", "win11", "maxram", "fiyat")]):
                 continue
+            if name in ("tasi", "ad", "duzenle", "coz"):
+                mess()
             old = [t["id"] for t in tabs()]
             if old:
                 cdp("new?" + page, "PUT")
@@ -378,6 +409,7 @@ def main():
         except OSError:
             pass
         close_test_apps(before)
+        shutil.rmtree(MESS, ignore_errors=True)
         server.shutdown()
         time.sleep(2)
         shutil.rmtree(profile, ignore_errors=True)

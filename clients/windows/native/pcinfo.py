@@ -2,6 +2,8 @@
 memory modules and slots, graphics, disks, Windows and what loads it now."""
 from __future__ import annotations
 
+import socket
+import re
 import ctypes
 import json
 import os
@@ -161,7 +163,23 @@ def now(load: dict) -> list[str]:
     return out
 
 
+def network() -> list[str]:
+    """The Wi-Fi network by name and strength, and the address on it."""
+    out = []
+    said = subprocess.run(["netsh", "wlan", "show", "interfaces"], capture_output=True, encoding="oem", errors="replace",
+                          stdin=subprocess.DEVNULL, creationflags=0x08000000, timeout=5).stdout
+    if name := re.search(r"^\s*SSID\s*: (.+?)\s*$", said, re.M):
+        strength, speed = re.search(r"(\d+)%", said), re.search(r"Mbps\)\s*: ([\d.]+)", said)
+        out.append(f"Wi-Fi: connected to \"{name[1]}\"" + (f", signal {strength[1]} %" if strength else "")
+                   + (f", {speed[1]} Mbps" if speed else ""))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect(("192.0.2.1", 9))  # sends nothing: Windows only picks the way out
+        out.append("Address on the local network: " + probe.getsockname()[0])
+    return out
+
+
 def facts() -> str:
-    return "\n".join(["This computer", *describe(_quiet(parts)), *now(_quiet(load)),
+    import quick
+    return "\n".join(["This computer", *describe(_quiet(parts)), *now(_quiet(load)), *(_quiet(network) or []), quick.battery(),
                       "These lines say what the PC has. Whether a part fits, what is the most it takes, what it can run or "
                       "whether something is supported is not here: search the web for the model's name above and that question."])

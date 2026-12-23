@@ -316,10 +316,23 @@ def same_app(hwnd: int, front: int | None = None) -> bool:
     return bool(front) and (front == hwnd or _pid(front) == _pid(hwnd))
 
 
+# The Start menu, the search and the panels of the taskbar: while one is open no window comes to the front.
+PANELS = {"shellexperiencehost.exe", "startmenuexperiencehost.exe", "searchapp.exe", "searchui.exe", "searchhost.exe"}
+
+
+def close_panel() -> None:
+    panel = foreground()
+    if panel and _class(panel) == "Windows.UI.Core.CoreWindow" and _exe(_pid(panel)) in PANELS:
+        for up in (0, 2):
+            user32.keybd_event(VK_ESCAPE, 0, up, OUR_TAG)
+        _wait(lambda: foreground() != panel, .5)
+
+
 def bring_front(hwnd: int, wait_s: float = SWITCH_WAIT_S) -> bool:
     """Restore and activate `hwnd`; True once it is the foreground window."""
     if not user32.IsWindow(hwnd):
         return False
+    close_panel()
     if user32.IsIconic(hwnd):
         user32.ShowWindow(hwnd, SW_RESTORE)
     front = foreground()
@@ -524,6 +537,7 @@ def open_target(text: str) -> tuple[str, str, int | None]:
     kind is app, folder, file or url; hwnd the window in front (None for a
     link). Raises OpenError with a reason the model can act on."""
     text = text.strip().strip('"').strip()
+    close_panel()
     if URL.match(text):
         os.startfile(text if not text.lower().startswith("www.") else "https://" + text)
         return "url", text, None

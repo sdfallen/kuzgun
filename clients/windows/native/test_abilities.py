@@ -1,4 +1,5 @@
 """Memory, puzzles and speech, without a screen, a model or a microphone."""
+import os
 import random
 import threading
 import time
@@ -363,3 +364,44 @@ def test_the_pill_changes_by_its_line():
     assert line("set pill background #1E3A8A")["back"] == "#1E3A8A" and line("set pill text #ffffff")["text"] == "#ffffff"
     assert line("set pill default")["reset"] and line("set pill shortcut ctrl+shift+space")["keys"] == "ctrl+shift+space"
     assert line("set pill colour blue") is None
+
+
+def test_answers_carry_no_markdown():
+    from bridge import plain
+    assert plain("7 saat.\n\n## Kaynak\nGoogle Haritalar") == "7 saat.\n\nKaynak: Google Haritalar"
+    assert plain("**Klavye** en pahalısı, `ls` [site](https://a.b/c)") == "Klavye en pahalısı, ls site"
+    assert plain("5 * 3 = 15, a_b_c") == "5 * 3 = 15, a_b_c"
+    assert plain("- main.py: başlatır\n- C#: dil") == "- main.py: başlatır\n- C#: dil"
+
+
+def test_files_are_moved_renamed_and_put_back(tmp_path, monkeypatch):
+    import files
+    import winapps
+    from freefall.commands import parse_line
+    monkeypatch.setattr(winapps, "known_folder", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(winapps, "path_of", lambda text: None)
+    monkeypatch.setattr(files, "_did", [])
+    here = tmp_path / "Downloads"
+    here.mkdir()
+    for name in ("a.jpg", "b.JPG", "c d.png", "not.txt"):
+        (here / name).write_text(name)
+
+    def do(line):
+        return files.do(files.LINE.fullmatch(parse_line(line).args["text"]))
+    assert "3 öğe taşındı" in do('move "İndirilenler/*.jpg" "Downloads\\\\*.png" to "Resimler\\Telefon"')[1]
+    there = tmp_path / "Pictures" / "Telefon"
+    assert sorted(os.listdir(there)) == ["a.jpg", "b.JPG", "c d.png"] and os.listdir(here) == ["not.txt"]
+    (here / "a.jpg").write_text("another")
+    do('move "Downloads/a.jpg" to "Pictures/Telefon"')
+    assert len(os.listdir(there)) == 4  # nothing was overwritten
+    do('rename "Downloads/not.txt" to "yeni"')
+    assert os.listdir(here) == ["yeni.txt"]
+    do("undo files")
+    assert os.listdir(here) == ["not.txt"]
+    do('copy "Downloads/not.txt" to "Belgeler"')
+    assert os.listdir(tmp_path / "Documents") == ["not.txt"] and os.listdir(here) == ["not.txt"]
+    do('new folder "Belgeler/Faturalar"')
+    assert (tmp_path / "Documents" / "Faturalar").is_dir()
+    for line in ('move "Downloads" to "Desktop"', 'move "Downloads/yok.txt" to "Desktop"'):
+        with pytest.raises(OSError):
+            do(line)
