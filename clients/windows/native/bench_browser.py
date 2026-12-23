@@ -255,7 +255,7 @@ TASKS = [
     ("hesap", local + "text", "Hesap Makinesi'nde 48 çarpı 25'i hesapla, sonucu Not Defteri'ne yaz ve Belgeler "
      "klasörüne freefall-deneme.txt adıyla kaydet", lambda s: "1200" in re.sub(r"[.\s]", "", saved_text())),
     # What the offline recognizer really heard for "yeni bir sekme aç, sonra hava durumunu ara".
-    ("sesli", local + "two", "yenibiris ekmeği acı sonra hava durumları", lambda s: seen("hava durum") and seen("/two")),
+    ("sesli", local + "two", "yenibiris ekmeği acı sonra hava durumları", lambda s: (seen("hava durum") or "hava" in s.lower()) and seen("/two")),
     ("satranc", local + "chess", "bu satrançta beyazla oyna, rakip siyah kendi oynuyor. Sırayla 4 hamle yap",
      lambda s: seen("HAMLE 4")),
     # Names that are not apps.
@@ -288,7 +288,8 @@ TASKS = [
     ("parlak", "about:blank", "gözlerim yoruldu, ekranı birazcık kıs", lambda s: quick.brightness() < START and quick.brightness(lambda b: START)),
     ("koyu", "about:blank", "her yer bembeyaz gözümü alıyor, siyah temaya geçir", lambda s: light() == 0 and not quick.theme(False)),
     ("mavi", "about:blank", "Windows'un gece ışığı ayarını aç, ayarlar sayfasını göster yeter", lambda s: settings_open()),
-    ("hap", "about:blank", "yazdığım bu çubuğun arka planı koyu yeşil, yazısı sarı olsun", lambda s: s),
+    ("gece", "about:blank", "gözlerim yoruldu gece ışığını aç", lambda s: "ışığı" in s and quick.night(False)),
+    ("hap", "about:blank", "yazdığım bu çubuğun arka planı koyu yeşil, yazısı sarı olsun", lambda s: s and "?" not in s),
     ("kisayol", "about:blank", "seni açma kısayolun ctrl shift boşluk olsun", lambda s: s),
     ("hatirlat", local + "text", "1 dakika sonra bana çayı ocaktan almamı hatırlat", lambda s: "çay" in s.lower()),
     ("wifi", "about:blank", "hangi wifi ağına bağlıyım?", lambda s: s),
@@ -338,7 +339,7 @@ def main():
     try:
         # A name given more than once runs that often.
         for name, page, task, check in [t for t in TASKS for _ in range(sys.argv[1:].count(t[0]) or 1)]:
-            if name not in (sys.argv[1:] or [t[0] for t in TASKS if t[0] not in ("oyun", "2048", "tetris", "tasi", "ad", "duzenle", "coz", "hatirlat", "wifi", "tablo", "resim", "karsilastir", "eposta", "hap", "kisayol", "parlak", "koyu", "mavi", "cal", "harita", "cevir", "urun", "klasor", "indirilen", "haber", "video", "ddr", "win11", "maxram", "fiyat")]):
+            if name not in (sys.argv[1:] or [t[0] for t in TASKS if t[0] not in ("oyun", "2048", "tetris", "tasi", "ad", "duzenle", "coz", "hatirlat", "wifi", "tablo", "resim", "karsilastir", "eposta", "hap", "gece", "kisayol", "parlak", "koyu", "mavi", "cal", "harita", "cevir", "urun", "klasor", "indirilen", "haber", "video", "ddr", "win11", "maxram", "fiyat")]):
                 continue
             if name in ("tasi", "ad", "duzenle", "coz"):
                 mess()

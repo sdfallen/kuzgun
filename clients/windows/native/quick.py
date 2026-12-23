@@ -160,10 +160,31 @@ $all=Wait-Op ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collect
 $r=@($all|?{$_.Kind -eq 'KIND'}); if(!$r){'none'}else{$r|%{Wait-Op ($_.SetStateAsync('STATE')) ([Windows.Devices.Radios.RadioAccessStatus])}}"""
 
 
+# Windows has no call for it: the button of its Settings page is pressed, and the page closed again.
+NIGHT = """Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$A=[System.Windows.Automation.AutomationElement];$P=[System.Windows.Automation.PropertyCondition]
+function Get-Button($n){$A::RootElement.FindFirst('Children',(New-Object $P($A::NameProperty,$w))).FindFirst('Descendants',
+ (New-Object $P($A::AutomationIdProperty,"SystemSettings_Display_BlueLight_ManualToggle${n}_Button")))}
+$w=@('Ayarlar','Settings')|?{(Get-UICulture).TwoLetterISOLanguageName -eq 'tr' -xor $_ -eq 'Settings'}|select -First 1
+$open=$A::RootElement.FindFirst('Children',(New-Object $P($A::NameProperty,$w)))
+Start-Process ms-settings:nightlight;$end=(Get-Date).AddSeconds(8);$did=$false
+while((Get-Date) -lt $end){try{if(Get-Button 'OTHER'){'Allowed';break}
+ if(!$did -and ($b=Get-Button 'STATE')){$b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke();$did=$true}}catch{}
+ Start-Sleep -Milliseconds 60}
+if(!$open){$A::RootElement.FindFirst('Children',(New-Object $P($A::NameProperty,$w))).GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()}"""
+
+
 def radio(kind: str, on: bool) -> bool:
     """Bluetooth or WiFi, as the switches in the taskbar do it."""
+    return _allowed(RADIO.replace("KIND", kind).replace("STATE", "On" if on else "Off"))
+
+
+def night(on: bool) -> bool:
+    return _allowed(NIGHT.replace("STATE", "On" if on else "Off").replace("OTHER", "Off" if on else "On"))
+
+
+def _allowed(script: str) -> bool:
     import subprocess
-    script = RADIO.replace("KIND", kind).replace("STATE", "On" if on else "Off")
     done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True,
                           stdin=subprocess.DEVNULL, creationflags=0x08000000, timeout=20)
     return "Allowed" in done.stdout
@@ -179,7 +200,7 @@ def battery(press=None) -> str:
     return f"Pil yüzde {state[2]}{more}."
 
 
-SETTING = re.compile(r"set (volume|brightness) ([+-]?)(\d{1,3})%?|set (mute|bluetooth|wifi) (on|off)|set theme (dark|light)|(lock) the screen", re.I)
+SETTING = re.compile(r"set (volume|brightness) ([+-]?)(\d{1,3})%?|set (mute|bluetooth|wifi|night ?light) (on|off)|set theme (dark|light)|(lock) the screen", re.I)
 
 
 def setting(asked: re.Match) -> str | None:
@@ -193,6 +214,8 @@ def setting(asked: re.Match) -> str | None:
         return None if now is None else f"Parlaklık yüzde {now}."
     if switch == "mute":
         return _volume(None if on == "on" else lambda v: v)(None)
+    if switch and switch.startswith("night"):
+        return f"Gece ışığı {'açıldı' if on == 'on' else 'kapatıldı'}." if night(on == "on") else None
     if switch:
         name = {"bluetooth": "Bluetooth", "wifi": "WiFi"}[switch]
         return f"{name} {'açıldı' if on == 'on' else 'kapatıldı'}." if radio(name, on == "on") else None

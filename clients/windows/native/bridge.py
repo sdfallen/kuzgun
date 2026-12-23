@@ -65,10 +65,12 @@ FILES = ('Files and folders are moved, copied, renamed and thrown away with one 
          '("tidy up", "sort by kind", "the newest one"): open "contents of Downloads", then the lines in the next reply. '
          'Throw away only what the user named or described.')
 PC_SETTINGS = ("This PC's own settings are one line each and need no window: set volume 40 (or +10, -10), set mute on, "
-               "set brightness 30 (or +15, -15), set theme dark (or light), set bluetooth on, set wifi off, lock the screen. "
-               "Freefall's own bar, the one the user writes to you in: set pill background #1E3A8A, set pill text #FFFFFF, "
+               "set brightness 30 (or +15, -15), set theme dark (or light), set nightlight on (warm colours for tired eyes, not the theme), "
+               "set bluetooth on, set wifi off, lock the screen. "
+               "Freefall's own bar, the one the user writes to you in (\"çubuk\", \"hap\", \"yazdığım yer\", \"arayüzün\": always this "
+               "one, never ask which): set pill background #1E3A8A, set pill text #FFFFFF, "
                "set pill default (how it came), and the shortcut that shows it: set pill shortcut ctrl+shift+space. "
-               "Every other setting has its page: open \"ms-settings:display\" (nightlight, sound, network-wifi, bluetooth, "
+               "Every other setting has its page: open \"ms-settings:display\" (sound, network-wifi, bluetooth, "
                "printers, personalization-background, defaultapps, appsfeatures, windowsupdate, powersleep, dateandtime).")
 CONTROLS = ("When the context lists elements, use press #N and type #N for every control in the list, never its "
             "pixel coordinates. For a dropdown (combobox): press #N, type the option's name, press return.")
@@ -283,6 +285,18 @@ def pointer(events):
     return None
 
 
+# Beside or in place of the line of upstream's list that begins so.
+LISTED = {
+    "scroll X Y DX DY": '...\nscroll to "text"          (goes straight to these words of the page, list or document, any distance: always '
+                        "this, not scroll X Y, for something whose words or name you know)",
+    'open "Name"  ': '...\nopen "search the web for WORDS"   (every web search: in a new tab, and you get the results as text; never typed '
+                     'into the address bar)\nplay "words"              (a song, music or video, on YouTube)\n'
+                     'move "Downloads/*.jpg" to "Pictures/Telefon"   (files; also copy, rename, recycle, new folder, undo files)\n'
+                     "set volume 40  |  set brightness -15  |  set theme dark   (this PC; more of them below)",
+    'answer "text"': 'answer "text"             (what the user wanted to know: plain sentences, \\n for new lines)',
+}
+
+
 def planner_prompt():
     """The whole system prompt with the rules of this app. The same text for
     every task: the CLI process waiting for the next one is started with it,
@@ -308,6 +322,10 @@ def planner_prompt():
     # In the list of lines too: a model writes the ones it finds there.
     assert prompt.count(DRAG_LINE) == 1
     prompt = prompt.replace(DRAG_LINE, DRAG_LINE.rstrip("\n") + "                                      (move something)\n" + PAINT_LINES)
+    for start, more in LISTED.items():
+        hit = [line for line in prompt.split("\n") if line.startswith(start)]
+        assert len(hit) == 1, start
+        prompt = prompt.replace(hit[0], more.replace("...", hit[0], 1) if more.startswith("...") else more)
     return "\n".join([prompt, *rules])
 
 

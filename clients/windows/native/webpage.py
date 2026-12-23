@@ -63,6 +63,8 @@ def _fetch(url: str, into: dict) -> None:
     try:
         data, end = bytearray(), time.monotonic() + FETCH_S  # bytes would be copied whole for each chunk
         with httpx.stream("GET", url, follow_redirects=True, timeout=10, headers=HEADERS) as r:
+            if r.status_code in (404, 410):
+                into["gone"] = time.monotonic()
             r.raise_for_status()
             kind = r.headers.get("content-type", "").lower()
             likely = "pdf" in kind or urllib.parse.urlsplit(str(r.url)).path.lower().endswith(".pdf")
@@ -206,6 +208,8 @@ def read(url: str | None, words: set[str], stopped, opened: bool = False) -> str
                 last = size
         if time.monotonic() > end:
             break
+        if time.monotonic() - got.get("gone", end) > GRACE_S * 2:  # shown to the browser alone, it would be here by now
+            raise OSError("there is no such page (404); go on from the page before it, which is still open in its tab")
         if front and not wrapped and got.get("text") and time.monotonic() - got["done_at"] > GRACE_S \
                 and _same(at, url) and size <= len(_tidy(got["text"])) * 1.1 and _enough(got, url, words):
             shot, source = {k: got[k] for k in ("url", "title", "text", "links")}, "fetched"
@@ -321,6 +325,7 @@ def find(start: str | None, wanted: str, stopped) -> str:
     other, the most promising links and page 2, 3, 4... first. The best page is
     then shown in the browser. Raises OSError with a reason for the model."""
     import httpx
+    global _shown
     front = snapshot(browser() or 0).get("url") or ""
     start = start or front
     if not start.startswith("http"):
@@ -347,6 +352,9 @@ def find(start: str | None, wanted: str, stopped) -> str:
         if front.startswith("http") and front != start and urllib.parse.urlsplit(front).netloc.removeprefix("www.") == host:
             todo.append((8.9, front))  # the address a model writes for a site is not always one of its pages
             seen.add(front.split("#")[0])
+        if _shown and _shown[0].split("#")[0] not in seen and urllib.parse.urlsplit(_shown[0]).netloc.removeprefix("www.") == host:
+            todo.append((8.8, _shown[0]))  # nor is the one in front: it may be an error page
+            seen.add(_shown[0].split("#")[0])
         while (todo or waiting) and time.monotonic() < end and not stopped():
             todo.sort(key=lambda t: -t[0])
             while todo and len(waiting) < 8 and len(pages) + len(waiting) < FIND_PAGES:
@@ -373,7 +381,6 @@ def find(start: str | None, wanted: str, stopped) -> str:
     best = sorted((p for p in pages if p["fit"]), key=lambda p: -p["fit"])[:4]
     if not best:
         raise OSError(f"nothing about it on {len(pages)} pages of {host}; use the site's own search or read its pages")
-    global _shown
     if not _same(start, best[0]["url"]):
         os.startfile(best[0]["url"])
         _shown = (best[0]["url"], browser())
