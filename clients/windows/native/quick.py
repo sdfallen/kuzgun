@@ -200,12 +200,35 @@ def battery(press=None) -> str:
     return f"Pil yüzde {state[2]}{more}."
 
 
-SETTING = re.compile(r"set (volume|brightness) ([+-]?)(\d{1,3})%?|set (mute|bluetooth|wifi|night ?light) (on|off)|set theme (dark|light)|(lock) the screen", re.I)
+SETTING = re.compile(r"set (volume|brightness) ([+-]?)(\d{1,3})%?|set (mute|bluetooth|wifi|night ?light) (on|off)|set theme (dark|light)|(lock) the screen|"
+                     r"set (shutdown|restart|sleep)(?: (now|off|\d{1,4}))?", re.I)
+
+
+def _power(how: str, when: str) -> str | None:
+    """Off, again or asleep: now, in so many minutes, or not after all."""
+    import subprocess
+
+    def shutdown(*words):
+        return subprocess.run(["shutdown", *words], capture_output=True, creationflags=0x08000000, stdin=subprocess.DEVNULL).returncode
+    if when == "off":
+        return "Zamanlanmış kapanma iptal edildi." if shutdown("/a") == 0 else "Zamanlanmış bir kapanma yoktu."
+    if how == "sleep":
+        return "Bilgisayar uyuyor." if ctypes.windll.powrprof.SetSuspendState(0, 0, 0) else None
+    minutes = 0 if when == "now" else int(when)
+    shutdown("/a")  # a new time takes the place of the old one
+    if shutdown("/s" if how == "shutdown" else "/r", "/t", str(minutes * 60)):  # at 0 a program may still ask to save
+        return None
+    name = "kapanıyor" if how == "shutdown" else "yeniden başlıyor"
+    if not minutes:
+        return f"Bilgisayar {name}."
+    return f"Bilgisayar {time.strftime('%H:%M', time.localtime(time.time() + minutes * 60))} saatinde {name}; o zamana kadar dosyalarını kaydet."
 
 
 def setting(asked: re.Match) -> str | None:
     """Does what a SETTING line says; the line for the user, or None when this PC cannot."""
-    what, sign, n, switch, on, look, _ = (g and g.lower() for g in asked.groups())
+    what, sign, n, switch, on, look, _, power, when = (g and g.lower() for g in asked.groups())
+    if power:
+        return _power(power, when or "now")
     if what:
         step = int(n) * (-1 if sign == "-" else 1)
         if what == "volume":

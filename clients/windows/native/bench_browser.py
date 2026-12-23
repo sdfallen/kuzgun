@@ -32,7 +32,7 @@ OUT = os.path.join(tempfile.gettempdir(), "freefall-bench")
 CHROME = os.path.join(os.environ["ProgramFiles"], "Google", "Chrome", "Application", "chrome.exe")
 MODEL = os.environ.get("FREEFALL_BENCH_MODEL", "claude-cli:claude-haiku-5-5")
 PORT, WEB = 9333, 8791
-CHAT_APPS = re.compile("whatsapp|telegram|discord|messenger|signal|skype|teams|slack|instagram|outlook|mail", re.I)
+CHAT_APPS = re.compile("whatsapp|telegram|discord|messenger|signal|skype|teams|slack|instagram|outlook|mail|claude|chatgpt|antigravity|spes", re.I)
 SAVED = os.path.join(os.path.expanduser("~"), "Documents", "freefall-deneme.txt")
 
 

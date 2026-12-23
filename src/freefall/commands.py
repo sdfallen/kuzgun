@@ -374,7 +374,7 @@ def parse_line(
                 r"|wait \d+ ?(seconds?|minutes?|hours?)\b)", s):
         s = f'open "{s}"'
     elif re.match(r"(2048 engine|tetris engine|sudoku \d|paint ([\w#]+ )*-?\d|(captions|notes) (off|[a-z]{2})\b"
-                    r"|set (volume|brightness|mute|theme|bluetooth|wifi|night ?light) \S+$|set pill \S|lock the screen$)", s):
+                    r"|set (volume|brightness|mute|theme|bluetooth|wifi|night ?light) \S+$|set pill \S|set (shutdown|restart|sleep)( \S+)?$|lock the screen$)", s):
         s = f'open "{s}"'
     elif mark := re.fullmatch(r'(box|circle|ellipse|highlight|label) "([^"]*)" (#?\d[\d ]*?)( [^\d ].*)?', s):
         s = f'{mark[1]} {mark[3]}' + (mark[4] if '"' in (mark[4] or "") else f' "{mark[2]}"{mark[4] or ""}')  # the label came first
@@ -394,7 +394,7 @@ def parse_line(
         s = 'open "files undo"'
     elif play := re.fullmatch(r'play (newest )?"(.+)"', s):
         s = f'open "play video {play[1] or ""}{play[2]}"'
-    elif to := re.fullmatch(r'(scroll to|remember|forget) "(.+)"', s):
+    elif to := re.fullmatch(r'(scroll to|remember|forget|clipboard) "(.+)"', s):
         s = f'open "{to[1]} {to[2]}"'
     m = re.match(r"([A-Za-z_]+)\b(.*)$", s)
     if not m:
@@ -459,6 +459,8 @@ def parse_line(
             return bad(f"type text longer than {MAX_TYPE_CHARS} chars")
         if verb == "point" and not (text.strip() and len(text) <= MAX_POINT_CHARS and text.isprintable()):
             return bad(f"point needs one short instruction (1-{MAX_POINT_CHARS} printable chars)")
+        if verb == "open" and text.startswith("clipboard ") and len(text) <= MAX_TYPE_CHARS:
+            return Command(verb, {"text": text}, raw, index)  # lines of its own are part of it
         if verb == "open":
             if not (text.strip() and len(text) <= (MAX_STROKE_CHARS if text.startswith(("paint ", "files ")) else MAX_OPEN_CHARS) and text.isprintable()):
                 return bad(f"open needs an app, folder or link (1-{MAX_OPEN_CHARS} printable chars)")

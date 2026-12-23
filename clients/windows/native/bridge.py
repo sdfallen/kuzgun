@@ -76,10 +76,13 @@ FILES = ('Files and folders are moved, copied, renamed and thrown away with one 
          'Throw away only what the user named or described.')
 PC_SETTINGS = ("This PC's own settings are one line each and need no window: set volume 40 (or +10, -10), set mute on, "
                "set brightness 30 (or +15, -15), set theme dark (or light), set nightlight on (warm colours for tired eyes, not the theme), "
-               "set bluetooth on, set wifi off, lock the screen. "
+               "set bluetooth on, set wifi off, lock the screen, "
+               "set shutdown 60 (minutes from now), set shutdown off (calls it off), set restart now, set sleep now. "
                "Freefall's own bar, the one the user writes to you in (\"çubuk\", \"hap\", \"yazdığım yer\", \"arayüzün\": always this "
                "one, never ask which): set pill background #1E3A8A, set pill text #FFFFFF, "
                "set pill default (how it came), and the shortcut that shows it: set pill shortcut ctrl+shift+space. "
+               "Text the user wants copied goes to the clipboard as you write it: clipboard \"text\" (\\n for a new line; no selecting "
+               "with the mouse, no ctrl+c). "
                "Windows are placed the same way: arrange windows (all that are to be seen, beside each other), "
                "arrange \"Chrome\" \"Word\" (these two), arrange \"Chrome\" left (or right, top, bottom, top left, full). "
                "Every other setting has its page: open \"ms-settings:display\" (sound, network-wifi, bluetooth, "
@@ -135,6 +138,7 @@ READING = ('Freefall can read things for you: the line open "contents of ..." gi
            'graphics, drives, Windows, load, Wi-Fi network and battery. open "contents of https://...": shows that page or PDF in the browser and '
            'reads all of it, with its links, numbered. open "contents of link 3": the page or PDF behind one of '
            'those (never make up an address). open "contents of this page": the page in front. '
+           'open "contents of the internet speed": measures it (download, upload, ping) in ten seconds, no web page needed. '
            'open "contents of this video": all that is said in the YouTube video in front, with its minutes, at once (to summarize '
            'it, to find where something is said; never watch or skip through it for that). What someone tells in their newest video: '
            'play newest "their channel", then this line in the next reply, no web search. open "contents of Name": a '
@@ -803,6 +807,16 @@ async def run(ticket, prepared):
                 self.just_read = True
                 res.posted_t, res.injected = self.clock.now(), True
                 return res
+            if asked.startswith("clipboard "):
+                put = cmd.args["text"][10:]
+                if not await asyncio.to_thread(self.backend.clipboard.keep, put):
+                    res.error = f"another program holds the clipboard; try again. {SOFT}"
+                    return res
+                emit("step", text="set Panoya kopyalandı")
+                brain.feedback.append("Done: it is on the clipboard.")
+                self.just_read = True
+                res.posted_t, res.injected = self.clock.now(), True
+                return res
             if pill := PILL.fullmatch(asked.strip()):
                 emit("look", back=pill["back"] or "", text=pill["text"] or "", reset=pill["reset"] or "", keys=(pill["keys"] or "").lower())
                 emit("step", text="set Freefall ayarlandı")
@@ -888,6 +902,9 @@ async def run(ticket, prepared):
                 elif key in ("this video", "the video", "bu video"):
                     emit("step", text="read videoda söylenenler")
                     text = await asyncio.to_thread(webpage.spoken, lambda: self.killswitch.stopped)
+                elif key in ("the internet speed", "internet speed", "the internet connection", "internet hizi"):
+                    emit("step", text="read internet hızı")
+                    text = await asyncio.to_thread(pcinfo.speed)
                 elif key in ("this pc", "this computer", "bu bilgisayar"):
                     disk = bool(re.search(r"\b(disk|yer|depolama|dolu|alan|storage|space)", winapps.fold(asked(task))))
                     emit("step", text="read " + ("diskteki klasörler" if disk else "bu bilgisayarın özellikleri"))

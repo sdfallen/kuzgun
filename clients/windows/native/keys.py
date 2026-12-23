@@ -140,6 +140,20 @@ class Clipboard:
             self.k.GlobalUnlock(handle)
             self.u.SetClipboardData(form, handle)
 
+    def keep(self, text: str) -> bool:
+        """Text the user asked for: it stays there for them, in the history (Win+V) too."""
+        with self.lock:
+            if self.timer:
+                self.timer.cancel()
+            if not self._open():
+                return False
+            try:
+                self._put({self.TEXT: text.replace("\n", "\r\n").encode("utf-16-le") + b"\0\0"})
+            finally:
+                self.u.CloseClipboard()
+            self.kept = self.mine = None
+            return True
+
     def lend(self, text: str) -> bool:
         with self.lock:
             if self.timer:

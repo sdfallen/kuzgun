@@ -163,6 +163,69 @@ def now(load: dict) -> list[str]:
     return out
 
 
+def speed(seconds: float = 4.0) -> str:
+    """How fast the internet connection is, measured as Cloudflare's own test page does it."""
+    import httpx
+    site, zeros = "https://speed.cloudflare.com", bytes(1 << 16)
+    began, moved, lock, stop = 0.0, 0, threading.Lock(), threading.Event()
+
+    def count(n):
+        nonlocal moved
+        with lock:
+            moved += n
+
+    def down():
+        with httpx.stream("GET", site + "/__down?bytes=90000000", timeout=10) as r:
+            for part in r.iter_raw(1 << 16):
+                count(len(part))
+                if stop.is_set():
+                    break
+
+    def up():
+        def parts():
+            while not stop.is_set():
+                yield zeros
+                count(len(zeros))
+        httpx.post(site + "/__up", content=parts(), timeout=10)
+
+    def measure(way):
+        nonlocal began, moved
+        stop.clear()
+        moved = 0
+
+        def one():
+            try:
+                way()
+            except httpx.HTTPError:
+                pass
+        crew = [threading.Thread(target=one, daemon=True) for _ in range(4)]
+        for t in crew:
+            t.start()
+        time.sleep(1.2)  # a connection starts slowly
+        with lock:
+            before, began = moved, time.monotonic()
+        time.sleep(seconds)
+        with lock:
+            rate = (moved - before) * 8 / (time.monotonic() - began) / 1e6
+        stop.set()
+        for t in crew:
+            t.join(1)
+        return rate
+    waits = []
+    for _ in range(5):
+        at = time.monotonic()
+        try:
+            with socket.create_connection(("speed.cloudflare.com", 443), 3):
+                waits.append((time.monotonic() - at) * 1000)
+        except OSError:
+            pass
+    if not waits:
+        raise OSError("there is no internet connection")
+    got, sent = measure(down), measure(up)
+    return (f"Internet speed measured just now: download {got:.1f} Mbps, upload {sent:.1f} Mbps, ping {sorted(waits)[len(waits) // 2]:.0f} ms. "
+            "(For comparison: 5 Mbps carries an HD film, 25 Mbps a 4K one.)\n" + "\n".join(_quiet(network) or []))
+
+
 def _size(path: str, end: float) -> tuple[int, bool]:
     """Bytes under `path`, and whether all of it was seen before `end`."""
     total, todo = 0, [path]
