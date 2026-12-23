@@ -315,6 +315,7 @@ TASKS = [
     ("pdfyap", "about:blank", "freefall-deneme klasöründeki rapor dosyasını pdf'e çevir", lambda s: "rapor.pdf" in tree()),
     ("duvar", "about:blank", "Belgeler'de freefall-deneme klasöründeki deniz resmini masaüstü arka planım yap", lambda s: files._wallpaper().endswith("deniz.jpg")),
     ("ekran", "about:blank", "ekranın görüntüsünü alıp freefall-deneme klasörüne ekran.png diye kaydet", lambda s: "ekran.png" in tree()),
+    ("videoozet", "https://www.youtube.com/watch?v=arj7oStGLkU", "bu videoyu özetle", lambda s: "ertele" in s.lower() and len(s) > 150),
     ("tetris", "about:blank", "tetris oyna", lambda s: "satır sildim" in s),
     ("2048", "about:blank", "2048 oyna", lambda s: "yaptım" in s),
     ("kapat", local + "text", "Chrome'u kapat", lambda s: not tabs()),
@@ -335,7 +336,7 @@ def close_test_apps(before):
 
 def main():
     if sys.argv[1:2] == ["--ask"]:  # any requests, to be judged by eye
-        TASKS[:] = [(f"ask{i}", "about:blank", text, lambda s: True) for i, text in enumerate(sys.argv[2:], 1)]
+        TASKS[:] = [(f"ask{i}", urllib.parse.urljoin(local, text.split("::")[0]) if "::" in text else "about:blank", text.split("::")[-1], lambda s: True) for i, text in enumerate(sys.argv[2:], 1)]
         sys.argv[1:] = []
     import winapps
     from freefall._win32 import ensure_dpi_aware
@@ -354,7 +355,7 @@ def main():
     try:
         # A name given more than once runs that often.
         for name, page, task, check in [t for t in TASKS for _ in range(sys.argv[1:].count(t[0]) or 1)]:
-            if name not in (sys.argv[1:] or [t[0] for t in TASKS if t[0] not in ("oyun", "2048", "tetris", "ziple", "album", "pdfyap", "duvar", "ekran", "tasi", "ad", "duzenle", "coz", "hatirlat", "wifi", "tablo", "resim", "karsilastir", "eposta", "hap", "gece", "kisayol", "parlak", "koyu", "mavi", "cal", "harita", "cevir", "urun", "klasor", "indirilen", "haber", "video", "ddr", "win11", "maxram", "fiyat")]):
+            if name not in (sys.argv[1:] or [t[0] for t in TASKS if t[0] not in ("oyun", "2048", "tetris", "videoozet", "ziple", "album", "pdfyap", "duvar", "ekran", "tasi", "ad", "duzenle", "coz", "hatirlat", "wifi", "tablo", "resim", "karsilastir", "eposta", "hap", "gece", "kisayol", "parlak", "koyu", "mavi", "cal", "harita", "cevir", "urun", "klasor", "indirilen", "haber", "video", "ddr", "win11", "maxram", "fiyat")]):
                 continue
             if name in ("tasi", "ad", "duzenle", "coz", "ziple", "album", "pdfyap", "duvar", "ekran"):
                 mess()

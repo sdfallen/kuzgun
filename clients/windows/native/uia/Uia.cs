@@ -5,7 +5,7 @@
 //   list <id> <hwnd>   -> {"id":..,"ms":..,"els":[{"role","name","aid","x","y","w","h"}]}
 //   page <id> <hwnd>   -> {"id":..,"url","title","text","links":[[name, address]]} of the web page in it
 //   at <id> <x> <y>    -> {"id":..,"names":[name of the element there and its ancestors]}
-//   press <id> <hwnd> <name>|<name>... -> {"id":..,"pressed":true} after pressing the first control so named, on the screen or not
+//   press <id> <hwnd> <name>|<name>... -> {"id":..,"pressed":true} after pressing the first control of that name or #id, on the screen or not
 //   goto <id> <hwnd> <text> -> {"id":..,"rect":[x,y,w,h]} after scrolling that text into view; no rect: not there
 using System;
 using System.Collections.Generic;
@@ -127,8 +127,9 @@ static class Uia
     {
         var root = AutomationElement.FromHandle(hwnd);
         foreach (var name in names)
-            foreach (AutomationElement e in root.FindAll(TreeScope.Descendants,
-                     new PropertyCondition(AutomationElement.NameProperty, name, PropertyConditionFlags.IgnoreCase)))
+            foreach (AutomationElement e in root.FindAll(TreeScope.Descendants, name.StartsWith("#")
+                     ? new PropertyCondition(AutomationElement.AutomationIdProperty, name.Substring(1))
+                     : new PropertyCondition(AutomationElement.NameProperty, name, PropertyConditionFlags.IgnoreCase)))
             {
                 object pattern;
                 if (!e.TryGetCurrentPattern(InvokePattern.Pattern, out pattern)) continue;

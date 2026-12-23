@@ -134,7 +134,10 @@ READING = ('Freefall can read things for you: the line open "contents of ..." gi
            'more than the screen shows. open "contents of this PC": its model, board, processor, memory type and slots, '
            'graphics, drives, Windows, load, Wi-Fi network and battery. open "contents of https://...": shows that page or PDF in the browser and '
            'reads all of it, with its links, numbered. open "contents of link 3": the page or PDF behind one of '
-           'those (never make up an address). open "contents of this page": the page in front. open "contents of Name": a '
+           'those (never make up an address). open "contents of this page": the page in front. '
+           'open "contents of this video": all that is said in the YouTube video in front, with its minutes, at once (to summarize '
+           'it, to find where something is said; never watch or skip through it for that). What someone tells in their newest video: '
+           'play newest "their channel", then this line in the next reply, no web search. open "contents of Name": a '
            'folder or file, found on the desktop and in the user\'s folders. After an address you may add | and the words '
            'to look for in a long document (open "contents of https://site/manual.pdf | memory, DDR3"). '
            'open "search the web for ...": searches, and gives you the results together with what the best pages say, all '
@@ -230,7 +233,10 @@ PILL = re.compile(r"set pill (?:background (?P<back>#[0-9a-f]{6})|text (?P<text>
 ARRANGE = re.compile(r"arrange (?:windows(?: (?P<names>.+))?|(?P<names1>.+) > (?P<side>full|left|right|(?:top|bottom)(?: left| right)?))", re.I)
 GAVE_UP = re.compile(r"(yapil|edil|bulun|acil|tasin|olus\w*|gonder\w*|kaydedil|tamamlan)amadi|(yapil|edil)emedi|edemedim|yapamadim|"
                      r"basarisiz|could ?n.?t|cannot|can t|failed|unable")
-PLAY = re.compile(r"play video (newest )?(.+)", re.I)
+PLAY = re.compile(r"play (?:video )?(newest )?\"?(.+?)\"?", re.I)
+# A web search for a channel's newest video: the channel itself knows it, the web does not.
+NEWEST = re.compile(r"(?!en |son |yeni )(.{3,60}?)(?:['’]\w{1,4})? (?:en )?(?:son|yeni|son yüklenen|newest|latest) (?:youtube )?video(?:su|sunu|sunun|sunda)?"
+                    r"(?: (?:ne|nedir|konusu|özeti|youtube|hakkında)\b.*)?", re.I)
 FIND_ON = re.compile(r"find (.+?) on (this site|https?://\S+)", re.I)
 SPOKEN = ("The request was spoken and written down by a small offline recognizer: words may be misheard, split or "
           "joined (\"yenibiris ekmeği acı\" is \"yeni bir sekme aç\"). Read it aloud in your head and do what the "
@@ -821,7 +827,7 @@ async def run(ticket, prepared):
                 brain.feedback.append(
                     f'YouTube shows what it has for "{play[2]}": choose there.' if "/results?" in asked else
                     f'The {"newest video of" if play[1] else "first video for"} "{play[2]}" is open and plays by itself: '
-                    "nothing is left to click or check for that.")
+                    'nothing is left to click or check for that. What is said in it: open "contents of this video".')
             if key in self.closed and not await asyncio.to_thread(winapps.is_open, asked):
                 # Reopening what this task closed: a quick model read the closing
                 # window as still open. Say so once; a second open is meant.
@@ -879,6 +885,9 @@ async def run(ticket, prepared):
                 if key in ("the sound", "the captions", "the notes"):
                     emit("step", text="read duyulanlar")
                     text = captions.captions.transcript() or "Nothing was heard yet."
+                elif key in ("this video", "the video", "bu video"):
+                    emit("step", text="read videoda söylenenler")
+                    text = await asyncio.to_thread(webpage.spoken, lambda: self.killswitch.stopped)
                 elif key in ("this pc", "this computer", "bu bilgisayar"):
                     disk = bool(re.search(r"\b(disk|yer|depolama|dolu|alan|storage|space)", winapps.fold(asked(task))))
                     emit("step", text="read " + ("diskteki klasörler" if disk else "bu bilgisayarın özellikleri"))
@@ -1005,6 +1014,8 @@ async def run(ticket, prepared):
                     await asyncio.sleep(.2)  # letters sent before the address bar is ready are lost
 
         async def search(self, res, wanted, facts, frame):
+            if (newest := NEWEST.fullmatch(wanted.strip())) and frame is not None:
+                return await self.open(parse_line(f'play newest "{newest[1]}"'), frame)
             emit("step", text="find " + wanted)
             url, words = webpage.results_page(wanted), reading.words_of(" ".join((asked(task), wanted, facts)))
             try:

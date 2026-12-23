@@ -100,10 +100,16 @@ def video(words: str, newest: bool = False) -> str:
                     if (hit := first.search(source)) or time.monotonic() > end:
                         break
             if hit and newest:
-                hit = re.search(r"<yt:videoId>([\w-]{11})<", web.get("https://www.youtube.com/feeds/videos.xml?channel_id=" + hit[1]).text)
+                feed, channel = "https://www.youtube.com/feeds/videos.xml?channel_id=" + hit[1], hit[1]
+                for _ in range(2):  # it answers with an error now and then
+                    if hit := re.search(r"<yt:videoId>([\w-]{11})<", web.get(feed).text):
+                        break
+                else:
+                    page = web.get(f"https://www.youtube.com/channel/{channel}/videos").text
+                    hit = re.search(r'"videoId":"([\w-]{11})"', page)
     except httpx.HTTPError:
         hit = None
-    return "https://www.youtube.com/watch?v=" + hit[1] if hit else results
+    return "https://www.youtube.com/watch?v=" + hit[1] if hit else results + ("&sp=CAI%253D" if newest else "")  # by date
 
 
 def _bare(source: str, url: str) -> dict:
@@ -224,6 +230,85 @@ def read(url: str | None, words: set[str], stopped, opened: bool = False) -> str
         print(f"  page from: {source}, {len(shot['text'])} of browser {last} / fetched {len(got.get('text') or '')}",
               file=sys.stderr, flush=True)
     return _page(shot.get("url") or url, shot, words)
+
+
+# A video page's own transcript, as its button shows it: Turkish and English.
+MORE, TRANSCRIPT = "#expand", "Transkripti göster|Show transcript"
+TIME = re.compile(r"(?:\d+ (?:saat|dakika|saniye|hours?|minutes?|seconds?),? ?)+|(?:\d+:)?\d+:\d\d")
+SPOKEN = 30_000  # letters of it given to the model
+
+
+def _said(text: str) -> list[tuple[str, str]]:
+    """[(time, words)] of the transcript in a page's text."""
+    lines = [" ".join(line.split()) for line in text.replace("\ufffc", "").split("\n")]
+    lines = [line for line in lines if line]
+    mark = max((i for i, line in enumerate(lines) if line in ("Transkriptte ara", "Search transcript", "Search in video")), default=-1)
+    out = []
+    at = mark + 1
+    while mark >= 0 and at < len(lines) - 1:
+        if TIME.fullmatch(lines[at]) and not TIME.fullmatch(lines[at + 1]):
+            when = [int(n) for n in ("0:0:" + lines[at]).split(":")[-3:]] if ":" in lines[at] else [0, 0, 0]
+            for n, unit in re.findall(r"(\d+) (\w+)", lines[at]):
+                when[0 if unit[:3] in ("saa", "hou") else 1 if unit[:3] in ("dak", "min") else 2] = int(n)
+            out.append((":".join(f"{n:02}" for n in when).removeprefix("00:"), lines[at + 1]))
+            at += 2
+        elif out and at - mark > 12 and not any(TIME.fullmatch(line) for line in lines[at:at + 4]):
+            break  # what follows is the rest of the page
+        else:
+            at += 1
+    return out
+
+
+def spoken(stopped) -> str:
+    """What is said in the video in front. Raises OSError with a reason for the model."""
+    front = browser()
+    shot = snapshot(front) if front else {}
+    if short := re.search(r"youtube\.com/shorts/([\w-]{11})", shot.get("url") or ""):  # only the full page has a transcript
+        os.startfile("https://www.youtube.com/watch?v=" + short[1])
+        end = time.monotonic() + 6
+        while short[1] not in (shot.get("url") or "").partition("watch")[2] and time.monotonic() < end and not stopped():
+            time.sleep(.2)
+            shot = snapshot(front)
+    if not re.search(r"youtube\.com/watch", shot.get("url") or ""):
+        raise OSError("the page in front is no YouTube video; for any other sound use live captions or notes")
+    said, end, tries, began, took = _said(shot.get("text") or ""), time.monotonic() + 15, 0, time.monotonic(), []
+    opened = None  # when the video's description was unfolded: the button lies in it
+    while not said and time.monotonic() < end and not stopped():
+        if not (_reader.ask(f"press {front} {TRANSCRIPT}", 4) or {}).get("pressed"):
+            if opened and time.monotonic() - opened > 3:
+                break
+            if not opened and (_reader.ask(f"press {front} {MORE}", 4) or {}).get("pressed"):
+                opened, tries = time.monotonic(), tries + 1
+            time.sleep(.15)
+            continue
+        size = 0
+        took.append(f"button {time.monotonic() - began:.1f}s")
+        while time.monotonic() < end and not stopped():
+            time.sleep(.25)
+            said = _said((shot := snapshot(front, 5)).get("text") or "")
+            took.append(f"{len(said)} at {time.monotonic() - began:.1f}s")
+            if said and len(said) == size:
+                break
+            size = len(said)
+    if os.environ.get("FREEFALL_TRACE"):
+        text = shot.get("text") or ""
+        print(f"  transcript: {len(said)} lines, page {len(text)}, more pressed {tries} times; {', '.join(took[:9])}; "
+              + repr(text[text.lower().rfind("transkri") - 80:][:260]), file=sys.stderr, flush=True)
+    if not said:
+        raise OSError("this video has no transcript; say so, or take notes while it plays")
+    out, last = [], -99
+    for at, words in said:
+        now = sum(int(n) * 60 ** i for i, n in enumerate(reversed(at.split(":"))))
+        if now - last >= 20:
+            out.append(f"\n[{at}]")
+            last = now
+        out.append(words)
+    text = " ".join(out)
+    if len(text) > SPOKEN:  # a piece from everywhere in it
+        parts, keep = re.split(r"(?=\n\[)", text), SPOKEN / len(text)
+        text = "".join(p[:int(len(p) * keep)] for p in parts)
+    return (f'What is said in the video "{shot.get("title") or ""}" <{shot.get("url")}> (minutes and seconds in brackets; to go '
+            'there, open the address with &t=SECONDSs at its end and nothing else):' + text)
 
 
 def _enough(got: dict, url: str, words: set[str]) -> bool:

@@ -450,3 +450,12 @@ def test_windows_are_placed_by_one_line():
                               ('arrange "Chrome" left', "Chrome", "left"), ('arrange "Not Defteri" to top right', "Not Defteri", "top right")):
         got = ARRANGE.fullmatch(parse_line(line).args["text"])
         assert (got["names"] or got["names1"], got["side"]) == (names, side), line
+
+
+def test_a_videos_transcript_is_read_from_its_page():
+    import webpage
+    page = ("Yorumlar\n\ufffc\nKonuşma metni\nTranskriptte ara\n1. bölüm: Giriş\n0 saniye\nMerhaba arkadaşlar\n12 saniye\nBugün konu\n"
+            "1 dakika 5 saniye\nuzay\n1 saat 2 dakika 3 saniye\nson söz\n" + "\n".join(f"öneri {i}" for i in range(20)) + "\n3:15\nbaşka video")
+    assert webpage._said(page) == [("00:00", "Merhaba arkadaşlar"), ("00:12", "Bugün konu"), ("01:05", "uzay"), ("01:02:03", "son söz")]
+    assert webpage._said("Search transcript\n0:07\nhello there\n1:02\nbye\nx") == [("0:07".zfill(5), "hello there"), ("01:02", "bye")]
+    assert webpage._said("no transcript 0:07 here") == []
