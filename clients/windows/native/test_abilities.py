@@ -354,3 +354,12 @@ def test_play_lines():
     assert bridge.PLAY.fullmatch(parse_line('play "lofi hip hop"').args["text"]).groups() == (None, "lofi hip hop")
     assert bridge.LOADING.match("youtube.com/watch?v=x - Google Chrome") and bridge.LOADING.match("Adsız - Google Chrome")
     assert not bridge.LOADING.match("Lofi - YouTube - Google Chrome")
+
+
+def test_the_pill_changes_by_its_line():
+    import bridge
+    from freefall.commands import parse_line
+    line = lambda text: bridge.PILL.fullmatch(parse_line(text).args["text"])
+    assert line("set pill background #1E3A8A")["back"] == "#1E3A8A" and line("set pill text #ffffff")["text"] == "#ffffff"
+    assert line("set pill default")["reset"] and line("set pill shortcut ctrl+shift+space")["keys"] == "ctrl+shift+space"
+    assert line("set pill colour blue") is None

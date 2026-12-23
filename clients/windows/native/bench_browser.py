@@ -271,6 +271,8 @@ TASKS = [
     ("parlak", "about:blank", "gözlerim yoruldu, ekranı birazcık kıs", lambda s: quick.brightness() < START and quick.brightness(lambda b: START)),
     ("koyu", "about:blank", "her yer bembeyaz gözümü alıyor, siyah temaya geçir", lambda s: light() == 0 and not quick.theme(False)),
     ("mavi", "about:blank", "Windows'un gece ışığı ayarını aç, ayarlar sayfasını göster yeter", lambda s: settings_open()),
+    ("hap", "about:blank", "yazdığım bu çubuğun arka planı koyu yeşil, yazısı sarı olsun", lambda s: s),
+    ("kisayol", "about:blank", "seni açma kısayolun ctrl shift boşluk olsun", lambda s: s),
     ("tetris", "about:blank", "tetris oyna", lambda s: "satır sildim" in s),
     ("2048", "about:blank", "2048 oyna", lambda s: "yaptım" in s),
     ("kapat", local + "text", "Chrome'u kapat", lambda s: not tabs()),
@@ -307,7 +309,7 @@ def main():
     try:
         # A name given more than once runs that often.
         for name, page, task, check in [t for t in TASKS for _ in range(sys.argv[1:].count(t[0]) or 1)]:
-            if name not in (sys.argv[1:] or [t[0] for t in TASKS if t[0] not in ("oyun", "2048", "tetris", "parlak", "koyu", "mavi", "cal", "harita", "cevir", "urun", "klasor", "indirilen", "haber", "video", "ddr", "win11", "maxram", "fiyat")]):
+            if name not in (sys.argv[1:] or [t[0] for t in TASKS if t[0] not in ("oyun", "2048", "tetris", "hap", "kisayol", "parlak", "koyu", "mavi", "cal", "harita", "cevir", "urun", "klasor", "indirilen", "haber", "video", "ddr", "win11", "maxram", "fiyat")]):
                 continue
             old = [t["id"] for t in tabs()]
             if old:

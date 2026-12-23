@@ -59,6 +59,8 @@ FIND = ("To reach something in a page, document or list that is not on the scree
         "the map and tells them.")
 PC_SETTINGS = ("This PC's own settings are one line each and need no window: set volume 40 (or +10, -10), set mute on, "
                "set brightness 30 (or +15, -15), set theme dark (or light), set bluetooth on, set wifi off, lock the screen. "
+               "Freefall's own bar, the one the user writes to you in: set pill background #1E3A8A, set pill text #FFFFFF, "
+               "set pill default (how it came), and the shortcut that shows it: set pill shortcut ctrl+shift+space. "
                "Every other setting has its page: open \"ms-settings:display\" (nightlight, sound, network-wifi, bluetooth, "
                "printers, personalization-background, defaultapps, appsfeatures, windowsupdate, powersleep, dateandtime).")
 CONTROLS = ("When the context lists elements, use press #N and type #N for every control in the list, never its "
@@ -200,6 +202,8 @@ REMEMBER = re.compile(r"(remember|forget) (.+)", re.I | re.S)
 WAIT = re.compile(r"wait (?:for (?P<what>.+)|until (?P<h>\d{1,2})[:.](?P<m>\d{2}).*|(?P<n>\d+) ?(?P<unit>second|minute|hour)s?)", re.I)
 PACES = (0, .4, 1.2)
 TYPING_S = 1.2  # the user has finished typing after this long without a key
+PILL = re.compile(r"set pill (?:background (?P<back>#[0-9a-f]{6})|text (?P<text>#[0-9a-f]{6})|(?P<reset>default)|"
+                  r"shortcut (?P<keys>[a-z0-9+]+))", re.I)
 PLAY = re.compile(r"play video (newest )?(.+)", re.I)
 FIND_ON = re.compile(r"find (.+?) on (this site|https?://\S+)", re.I)
 SPOKEN = ("The request was spoken and written down by a small offline recognizer: words may be misheard, split or "
@@ -712,6 +716,12 @@ async def run(ticket, prepared):
             if key.startswith(("2048 engine", "tetris engine", "sudoku ")):
                 return await self.puzzle(res, asked, frame)
             import quick
+            if pill := PILL.fullmatch(asked.strip()):
+                emit("look", back=pill["back"] or "", text=pill["text"] or "", reset=pill["reset"] or "", keys=(pill["keys"] or "").lower())
+                emit("step", text="set Freefall ayarlandı")
+                self.just_read = True
+                res.posted_t, res.injected = self.clock.now(), True
+                return res
             if change := quick.SETTING.fullmatch(asked.strip()):
                 said = await asyncio.to_thread(quick.setting, change)
                 emit("step", text="set " + (said or asked))

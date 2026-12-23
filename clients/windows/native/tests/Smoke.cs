@@ -75,6 +75,19 @@ partial class Desktop {
         Shot("composer");
         Console.WriteLine("working set (MiB) "+Process.GetCurrentProcess().WorkingSet64/1048576);
 
+        Event(new Map{{"event","look"},{"back","#1E3A8A"}});await Task.Delay(120);
+        Require(((SolidColorBrush)Find<Border>("Rim").Background).Color.B==0x8A&&((SolidColorBrush)Draft.Foreground).Color.R==255,"the pill turns blue, its text stays light");
+        Draft.Text="mavi hap";await Task.Delay(120);Shot("blue");
+        Event(new Map{{"event","look"},{"back","#FFF4D6"}});await Task.Delay(120);
+        Require(((SolidColorBrush)Draft.Foreground).Color.R==0x16&&((SolidColorBrush)Label("Hint").Foreground).Color.R==0x16,"light pill, dark text");
+        Shot("light");
+        Event(new Map{{"event","look"},{"keys","ctrl+alt+shift+f9"}});
+        Require(opens=="ctrl+alt+shift+f9","another shortcut");
+        Event(new Map{{"event","look"},{"keys","f"}});
+        Require(opens=="ctrl+alt+shift+f9"&&Label("NoticeText").Text.StartsWith("Bu kısayol"),"a key alone is no shortcut");
+        HideNotice();
+        Event(new Map{{"event","look"},{"reset","default"}});await Task.Delay(120);
+        Require(((SolidColorBrush)Find<Border>("Rim").Background).Color==Color.FromArgb(0xF5,0x21,0x22,0x26),"as it came");
         Draft.Text="taslak";
         Require(Btn("Action").IsEnabled&&!Find<FrameworkElement>("Hint").IsVisible,"send enabled with text");
         Escape();Require(Draft.Text==""&&composer.IsVisible,"Esc clears the draft");

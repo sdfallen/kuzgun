@@ -103,7 +103,6 @@ partial class Desktop {
         SetWindowLong(handle,ExStyle,GetWindowLong(handle,ExStyle)|ToolWindow);
         SetWindowDisplayAffinity(handle,0x11); // never part of the screen the model sees
         HwndSource.FromHwnd(handle).AddHook(Keys);
-        toggle=RegisterHotKey(handle,1,0x4003,0x46); // Ctrl+Alt+F
         watch=(hook,ev,h,obj,kid,thread,time)=>{
             GetWindowThreadProcessId(h,out int pid);
             if(h!=IntPtr.Zero&&pid!=self&&pid>0)before=h;
@@ -348,6 +347,57 @@ partial class Desktop {
 
     // Menu and preferences ------------------------------------------------
 
+    const string Opens="ctrl+alt+f";
+    string back="",ink="",opens=Opens; // the pill's colours ("" is how it came) and the shortcut that shows it
+
+    /// The pill in the colours the user asked for; text no one chose is light or dark, whichever can be read.
+    void Dress(){
+        Color of(string text,Color otherwise){
+            try{return text==""?otherwise:(Color)ColorConverter.ConvertFromString(text);}catch(Exception){return otherwise;}
+        }
+        var ground=of(back,Color.FromRgb(0x21,0x22,0x26));
+        var words=of(ink,Light(ground)<140?Colors.White:Color.FromRgb(0x16,0x17,0x1A));
+        Color at(Color c,byte alpha)=>Color.FromArgb(alpha,c.R,c.G,c.B);
+        composer.Resources["Material"]=new SolidColorBrush(at(ground,0xF5));
+        composer.Resources["Ink"]=new SolidColorBrush(at(words,0xF2));
+        composer.Resources["Secondary"]=new SolidColorBrush(at(words,0x9E));
+        composer.Resources["Stroke"]=new SolidColorBrush(at(words,0x3A));
+        Find<GradientStop>("Dim0").Color=Find<GradientStop>("Dim1").Color=at(words,0x8C);
+        Find<GradientStop>("Lit").Color=words;
+    }
+    static double Light(Color c)=>.299*c.R+.587*c.G+.114*c.B;
+
+    /// What the user asked for in a sentence: {back, text, keys}, or all as it came.
+    void Change(Map d){
+        if(d.S("reset")!="")back=ink="";
+        if(d.S("back")!=""){
+            back=d.S("back");
+            try{if(ink!=""&&Math.Abs(Light((Color)ColorConverter.ConvertFromString(ink))-Light((Color)ColorConverter.ConvertFromString(back)))<70)ink="";}
+            catch(Exception){}
+        }
+        if(d.S("text")!="")ink=d.S("text");
+        if(d.S("keys")!=""&&!OpenWith(d.S("keys"))){
+            OpenWith(opens);
+            Notice("Bu kısayol kullanılamıyor; eskisi geçerli.",Warn,ms:4000);
+        }
+        Dress();Save();
+    }
+    bool OpenWith(string keys){
+        uint mods=0x4000,key=0; // no repeat
+        foreach(var part in keys.ToLowerInvariant().Split('+')){
+            if(part=="ctrl")mods|=2;else if(part=="alt")mods|=1;else if(part=="shift")mods|=4;else if(part=="win")mods|=8;
+            else if(part=="space")key=0x20;
+            else if(part.Length==1&&(part[0]>='a'&&part[0]<='z'||part[0]>='0'&&part[0]<='9'))key=char.ToUpperInvariant(part[0]);
+            else if(part.Length>1&&part[0]=='f'&&int.TryParse(part.Substring(1),out int n)&&n>0&&n<=12)key=(uint)(0x6F+n);
+            else return false;
+        }
+        if(key==0||mods==0x4000&&key<0x70)return false;
+        UnregisterHotKey(handle,1);
+        if(!RegisterHotKey(handle,1,mods,key))return false;
+        opens=keys;
+        return true;
+    }
+
     ContextMenu Menu(){
         var menu=new ContextMenu();
         var models=new MenuItem{Header="Model"};
@@ -421,7 +471,7 @@ partial class Desktop {
         Preferences();
         try{
             Directory.CreateDirectory(Path.GetDirectoryName(prefs));
-            File.WriteAllText(prefs,json.Serialize(new{voice,offline,pace,planner=modelChoice,name=modelName,left=composer.Left,top=composer.Top}));
+            File.WriteAllText(prefs,json.Serialize(new{voice,offline,pace,back,ink,opens,planner=modelChoice,name=modelName,left=composer.Left,top=composer.Top}));
         }catch(Exception){}
     }
     void Load(){
@@ -433,6 +483,9 @@ partial class Desktop {
         // "planner" replaces the old "model" key; anything unknown starts on the fastest model.
         pace=int.TryParse(d.S("pace"),out int p)&&p>=0&&p<Paces.Length?p:0;
         modelChoice=int.TryParse(d.S("planner"),out int c)&&c>=0&&c<Models.Length&&(c!=Custom||modelName!="")?c:0;
+        back=d.S("back");ink=d.S("ink");
+        toggle=d.S("opens")!=""&&OpenWith(d.S("opens"))||OpenWith(Opens);
+        Dress();
         var area=SystemParameters.WorkArea;
         double left=d.N("left",double.NaN),top=d.N("top",double.NaN);
         bool onScreen=!double.IsNaN(left)&&!double.IsNaN(top)&&
@@ -495,7 +548,7 @@ partial class Desktop {
     }
     [STAThread] static void Main(){
         using(var mutex=new System.Threading.Mutex(true,@"Local\FreefallDesktopNative",out bool owner)){
-            if(!owner){MessageBox.Show("Freefall zaten açık. Ctrl + Alt + F ile aç.");return;}
+            if(!owner){MessageBox.Show("Freefall zaten açık.");return;}
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
             app.DispatcherUnhandledException+=(s,e)=>{
                 e.Handled=true;

@@ -252,6 +252,7 @@ partial class Desktop {
             if(d.TryGetValue("at",out object at)&&at is Map spot)
                 overlay.Aim(spot.N("x"),spot.N("y"),spot.S("click")=="True");
             break;
+        case "look":Change(d);break;
         case "aside": // a board is being read from the screen: nothing of ours may lie on it
             overlay.Clear();overlay.Cursor.Leave(Dock());break;
         case "answer":
