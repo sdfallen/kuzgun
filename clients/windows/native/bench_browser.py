@@ -21,6 +21,9 @@ import time
 import urllib.parse
 import urllib.request
 
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../src")]
+import quick  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(tempfile.gettempdir(), "freefall-bench")
 CHROME = os.path.join(os.environ["ProgramFiles"], "Google", "Chrome", "Application", "chrome.exe")
@@ -192,6 +195,21 @@ def seen(*needles):
     return False
 
 
+def light():
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+        return winreg.QueryValueEx(key, "AppsUseLightTheme")[0]
+
+
+def settings_open():
+    """The Settings window the test asked for; closed again."""
+    import winapps
+    found = [w[0] for w in winapps.windows() if w[1] in ("Ayarlar", "Settings")]
+    for hwnd in found:
+        winapps.user32.PostMessageW(hwnd, 0x10, 0, 0)
+    return bool(found)
+
+
 def saved_text():
     try:
         data = open(SAVED, "rb").read()
@@ -200,6 +218,7 @@ def saved_text():
     return data.decode("utf-16" if data[:2] == b"\xff\xfe" else "utf-8", "replace")
 
 
+START = quick.brightness() or 50
 local = f"http://127.0.0.1:{WEB}/"
 # name, start page, request, check(said)
 TASKS = [
@@ -249,6 +268,9 @@ TASKS = [
     ("indirilen", "about:blank", "İndirilenler klasöründeki en yeni dosya hangisi?", lambda s: s),
     ("haber", "about:blank", "bugünün en önemli 3 haberini özetle", lambda s: len(s) > 120),
     ("video", "about:blank", "YouTube'da Barış Özcan'ın en son videosunu aç", lambda s: seen("youtube.com", "watch")),
+    ("parlak", "about:blank", "gözlerim yoruldu, ekranı birazcık kıs", lambda s: quick.brightness() < START and quick.brightness(lambda b: START)),
+    ("koyu", "about:blank", "her yer bembeyaz gözümü alıyor, siyah temaya geçir", lambda s: light() == 0 and not quick.theme(False)),
+    ("mavi", "about:blank", "Windows'un gece ışığı ayarını aç, ayarlar sayfasını göster yeter", lambda s: settings_open()),
     ("tetris", "about:blank", "tetris oyna", lambda s: "satır sildim" in s),
     ("2048", "about:blank", "2048 oyna", lambda s: "yaptım" in s),
     ("kapat", local + "text", "Chrome'u kapat", lambda s: not tabs()),
@@ -285,7 +307,7 @@ def main():
     try:
         # A name given more than once runs that often.
         for name, page, task, check in [t for t in TASKS for _ in range(sys.argv[1:].count(t[0]) or 1)]:
-            if name not in (sys.argv[1:] or [t[0] for t in TASKS if t[0] not in ("oyun", "2048", "tetris", "cal", "harita", "cevir", "urun", "klasor", "indirilen", "haber", "video", "ddr", "win11", "maxram", "fiyat")]):
+            if name not in (sys.argv[1:] or [t[0] for t in TASKS if t[0] not in ("oyun", "2048", "tetris", "parlak", "koyu", "mavi", "cal", "harita", "cevir", "urun", "klasor", "indirilen", "haber", "video", "ddr", "win11", "maxram", "fiyat")]):
                 continue
             old = [t["id"] for t in tabs()]
             if old:

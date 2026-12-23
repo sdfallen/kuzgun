@@ -57,6 +57,10 @@ FIND = ("To reach something in a page, document or list that is not on the scree
         "A way from one place to another, its time and distance: open \"https://www.google.com/maps/dir/FROM/TO/\", a place: "
         "open \"https://www.google.com/maps/search/PLACE\"; no done yet: the next reply reads the time and distance off "
         "the map and tells them.")
+PC_SETTINGS = ("This PC's own settings are one line each and need no window: set volume 40 (or +10, -10), set mute on, "
+               "set brightness 30 (or +15, -15), set theme dark (or light), set bluetooth on, set wifi off, lock the screen. "
+               "Every other setting has its page: open \"ms-settings:display\" (nightlight, sound, network-wifi, bluetooth, "
+               "printers, personalization-background, defaultapps, appsfeatures, windowsupdate, powersleep, dateandtime).")
 CONTROLS = ("When the context lists elements, use press #N and type #N for every control in the list, never its "
             "pixel coordinates. For a dropdown (combobox): press #N, type the option's name, press return.")
 WAITING = ("When the next step depends on someone or something else (an opponent's move, a download, an answer, \"when X "
@@ -266,7 +270,7 @@ def planner_prompt():
     import memory
     import pen
     import winapps
-    rules = [STAY_DONE, BRIEF, ONE_REPLY, SAVE, FIND, CONTROLS, NAMES, READING, WAITING, TEACH, MEMORY, CHESS, PUZZLES, SOUND]
+    rules = [STAY_DONE, BRIEF, ONE_REPLY, SAVE, FIND, PC_SETTINGS, CONTROLS, NAMES, READING, WAITING, TEACH, MEMORY, CHESS, PUZZLES, SOUND]
     if office := winapps.office_language():
         turkish = office.startswith("tr")
         rules.append(re.sub(r"\{(\w+)\}", lambda m: OFFICE_KEYS[m[1]][turkish], OFFICE) + ("\n" + FORMULAS_TR if turkish else ""))
@@ -707,6 +711,17 @@ async def run(ticket, prepared):
                 return await self.chess(res)
             if key.startswith(("2048 engine", "tetris engine", "sudoku ")):
                 return await self.puzzle(res, asked, frame)
+            import quick
+            if change := quick.SETTING.fullmatch(asked.strip()):
+                said = await asyncio.to_thread(quick.setting, change)
+                emit("step", text="set " + (said or asked))
+                if not said:
+                    res.error = f'this PC did not take "{asked}": use its page in Settings (open "ms-settings:display"). {SOFT}'
+                    return res
+                brain.feedback.append(f"Done, it holds now: {said}")
+                self.just_read = True
+                res.posted_t, res.injected = self.clock.now(), True
+                return res
             if stroke := pen.LINE.fullmatch(asked.strip()):
                 return await self.paint(res, stroke, frame)
             if play := PLAY.fullmatch(asked.strip()):

@@ -2,7 +2,10 @@
 
     sesi aç / kıs / kapat, sesi yüzde 40 yap       müziği durdur / devam ettir, sonraki şarkı
     Not Defteri'ni aç, Chrome'u kapat              yeni sekme aç, sekmeyi kapat, geri dön, sayfayı yenile
-    masaüstünü göster, pencereyi küçült / büyüt    ekran görüntüsü al, saat kaç
+    masaüstünü göster, pencereyi küçült / büyüt    ekran görüntüsü al, saat kaç, şarj ne kadar
+    parlaklığı artır / yüzde 40 yap                karanlık moda geç, ekranı kilitle
+
+setting() is also what the model uses when it is said in any other way.
 
 Only a whole phrase counts, and an app only by its exact Start-menu name or
 alias: "Not Defteri'ni aç ve merhaba yaz" or an unknown name goes to the
@@ -12,6 +15,7 @@ could not, and then the model takes the request.
 """
 import ctypes
 import re
+import threading
 import time
 from ctypes import wintypes
 from uuid import UUID
@@ -110,6 +114,96 @@ def _volume(change):
             v.set(change(v.get()))
             return f"Ses yüzde {round(v.get() * 100)}."
     return run
+
+
+def brightness(change=None) -> int | None:
+    """The built-in display's, in percent, after `change`; None when it has no such control."""
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    lcd = kernel.CreateFileW(r"\\.\LCD", 0xC0000000, 3, None, 3, 0, None)
+    if lcd == wintypes.HANDLE(-1).value:
+        return None
+    state, size = (ctypes.c_ubyte * 3)(), wintypes.DWORD()
+
+    def ask(code, data=None):
+        return kernel.DeviceIoControl(wintypes.HANDLE(lcd), code, data, 3 if data else 0, state, 0 if data else 3,
+                                      ctypes.byref(size), None)
+    try:
+        if not ask(0x230498):  # IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS: source of power, level on it, on the battery
+            return None
+        now = state[2 if state[0] == 2 else 1]
+        if change is None:
+            return now
+        new = max(5, min(100, round(change(now))))  # at 0 some displays go black
+        return new if ask(0x23049C, (ctypes.c_ubyte * 3)(3, new, new)) else None
+    finally:
+        kernel.CloseHandle(wintypes.HANDLE(lcd))
+
+
+def theme(dark: bool) -> None:
+    import winreg
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+        for name in ("AppsUseLightTheme", "SystemUsesLightTheme"):
+            winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, int(not dark))
+    # Every window is told in its turn, a busy one keeps the others waiting: not on the user's time.
+    threading.Thread(target=user32.SendMessageTimeoutW, daemon=True, args=(
+        wintypes.HWND(0xFFFF), 0x1A, wintypes.WPARAM(0), ctypes.c_wchar_p("ImmersiveColorSet"), 2, 1000, None)).start()
+
+
+RADIO = """$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$as=([System.WindowsRuntimeSystemExtensions].GetMethods()|?{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
+ $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'})[0]
+function Wait-Op($op,$type){$t=$as.MakeGenericMethod($type).Invoke($null,@($op)); [void]$t.Wait(8000); $t.Result}
+[void][Windows.Devices.Radios.Radio,Windows.System.Devices,ContentType=WindowsRuntime]
+[void](Wait-Op ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows.Devices.Radios.RadioAccessStatus]))
+$all=Wait-Op ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]])
+$r=@($all|?{$_.Kind -eq 'KIND'}); if(!$r){'none'}else{$r|%{Wait-Op ($_.SetStateAsync('STATE')) ([Windows.Devices.Radios.RadioAccessStatus])}}"""
+
+
+def radio(kind: str, on: bool) -> bool:
+    """Bluetooth or WiFi, as the switches in the taskbar do it."""
+    import subprocess
+    script = RADIO.replace("KIND", kind).replace("STATE", "On" if on else "Off")
+    done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL, creationflags=0x08000000, timeout=20)
+    return "Allowed" in done.stdout
+
+
+def battery(press=None) -> str:
+    state = (ctypes.c_ubyte * 12)()
+    ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(state))
+    if state[1] & 128 or state[2] > 100:
+        return "Bu bilgisayarda pil yok."
+    left = int.from_bytes(bytes(state[4:8]), "little")
+    more = ", şarj oluyor" if state[0] == 1 else f", yaklaşık {left // 3600} saat {left % 3600 // 60} dakika yeter" if left < 1 << 31 else ""
+    return f"Pil yüzde {state[2]}{more}."
+
+
+SETTING = re.compile(r"set (volume|brightness) ([+-]?)(\d{1,3})%?|set (mute|bluetooth|wifi) (on|off)|set theme (dark|light)|(lock) the screen", re.I)
+
+
+def setting(asked: re.Match) -> str | None:
+    """Does what a SETTING line says; the line for the user, or None when this PC cannot."""
+    what, sign, n, switch, on, look, _ = (g and g.lower() for g in asked.groups())
+    if what:
+        step = int(n) * (-1 if sign == "-" else 1)
+        if what == "volume":
+            return _volume((lambda v: v + step / 100) if sign else (lambda v: step / 100))(None)
+        now = brightness((lambda b: b + step) if sign else (lambda b: step))
+        return None if now is None else f"Parlaklık yüzde {now}."
+    if switch == "mute":
+        return _volume(None if on == "on" else lambda v: v)(None)
+    if switch:
+        name = {"bluetooth": "Bluetooth", "wifi": "WiFi"}[switch]
+        return f"{name} {'açıldı' if on == 'on' else 'kapatıldı'}." if radio(name, on == "on") else None
+    if look:
+        theme(look == "dark")
+        return "Karanlık mod açıldı." if look == "dark" else "Açık mod açıldı."
+    return "Ekran kilitlendi." if user32.LockWorkStation() else None
+
+
+def _set(line):
+    return lambda press: setting(SETTING.fullmatch(line))
 
 
 def _media(command, say):
@@ -213,8 +307,19 @@ PHRASES = {
     **dict.fromkeys(("pencereyi kucult", "bu pencereyi kucult"), _window(SW_MINIMIZE, "Küçültüldü.")),
     **dict.fromkeys(("pencereyi buyut", "bu pencereyi buyut", "tam ekran yap"), _window(SW_MAXIMIZE, "Büyütüldü.")),
     "saat kac": _clock,
+    **dict.fromkeys(("parlakligi ac", "parlakligi artir", "parlakligi arttir", "parlakligi yukselt", "ekran parlakligini artir",
+                     "ekran parlakligini arttir"), _set("set brightness +15")),
+    **dict.fromkeys(("parlakligi kis", "parlakligi azalt", "parlakligi dusur", "ekran parlakligini azalt",
+                     "ekran parlakligini dusur"), _set("set brightness -15")),
+    **dict.fromkeys(("karanlik moda gec", "koyu moda gec", "karanlik modu ac", "koyu temaya gec", "gece moduna gec"),
+                    _set("set theme dark")),
+    **dict.fromkeys(("acik moda gec", "karanlik modu kapat", "acik temaya gec", "koyu modu kapat"), _set("set theme light")),
+    **dict.fromkeys(("ekrani kilitle", "bilgisayari kilitle"), _set("lock the screen")),
+    **dict.fromkeys(("sarj ne kadar", "sarjim ne kadar", "sarj yuzde kac", "sarjim yuzde kac", "pil yuzde kac", "pil ne kadar",
+                     "sarj kac", "sarjim kac"), battery),
 }
 LEVEL = re.compile(r"^sesi (?:yuzde |% ?)?(.+?)(?: ?(?:e|a|ye|ya))? (?:yap|getir|ayarla)$")
+BRIGHT = re.compile(r"^(?:ekran )?parlakli[gk]i(?:ni)? (?:yuzde )?(.+?)(?: ?(?:e|a|ye|ya))? (?:yap|getir|ayarla)$")
 APP = re.compile(r"^(.+) (ac|kapat)$")
 
 
@@ -241,6 +346,8 @@ def match(task: str, apps=None):
     if m := LEVEL.match(text):
         n = number(m.group(1))
         return None if n is None else _volume(lambda v: n / 100)
+    if m := BRIGHT.match(text):
+        return None if (n := number(m.group(1))) is None else _set(f"set brightness {n}")
     if m := APP.match(text):
         name = app_name(m.group(1), winapps.start_apps() if apps is None else apps)
         if name:

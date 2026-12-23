@@ -310,7 +310,7 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
     n, tail = int(m.group(1)), m.group(2).strip()
     if not 1 <= n <= MAX_ELEMENT_ID:
         return bad(f"no element #{n} in the table")
-    if '"' not in tail and len(re.findall(r"[^\W\d_]{2,}", tail)) >= 4:
+    if not tail.startswith("(") and '"' not in tail and len(re.findall(r"[^\W\d_]{2,}", tail)) >= 4:
         return None  # a note about the element ("click #12 is not needed now"), not a command
     text = None
     label = None
@@ -373,7 +373,8 @@ def parse_line(
     if re.match(r"(contents of \S|find .+ on (this site|https?:)|search the web for \S|wait (for|until) \S"
                 r"|wait \d+ ?(seconds?|minutes?|hours?)\b)", s):
         s = f'open "{s}"'
-    elif re.match(r"(2048 engine|tetris engine|sudoku \d|paint ([\w#]+ )*-?\d|(captions|notes) (off|[a-z]{2})\b)", s):
+    elif re.match(r"(2048 engine|tetris engine|sudoku \d|paint ([\w#]+ )*-?\d|(captions|notes) (off|[a-z]{2})\b"
+                    r"|set (volume|brightness|mute|theme|bluetooth|wifi) \S+$|lock the screen$)", s):
         s = f'open "{s}"'
     elif mark := re.fullmatch(r'(box|circle|ellipse|highlight|label) "([^"]*)" (#?\d[\d ]*?)( [^\d ].*)?', s):
         s = f'{mark[1]} {mark[3]}' + (mark[4] if '"' in (mark[4] or "") else f' "{mark[2]}"{mark[4] or ""}')  # the label came first

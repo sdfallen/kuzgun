@@ -336,3 +336,21 @@ def test_the_tetris_board_is_found_and_the_coming_piece_read():
     d.rectangle((290, 90, 700, 560), fill=tetris.GROUND)
     d.rectangle((300, 100, 527, 545), outline=(0, 0, 0), width=2)
     assert tetris.find_board(im) == (300, 100, 1.0)
+
+
+def test_settings_from_their_line():
+    import quick
+    from freefall.commands import parse_line
+    for line in ("set brightness -15", "set volume 40", "set theme dark", "set wifi off", "lock the screen"):
+        assert quick.SETTING.fullmatch(parse_line(line).args["text"])
+    assert quick.match("Parlaklığı yüzde 40 yap", []) and quick.match("karanlık moda geç", []) and quick.match("şarjım ne kadar", [])
+    assert quick.match("parlaklık neden düşük", []) is None
+
+
+def test_play_lines():
+    import bridge
+    from freefall.commands import parse_line
+    assert bridge.PLAY.fullmatch(parse_line('play newest "Barış Özcan"').args["text"]).groups() == ("newest ", "Barış Özcan")
+    assert bridge.PLAY.fullmatch(parse_line('play "lofi hip hop"').args["text"]).groups() == (None, "lofi hip hop")
+    assert bridge.LOADING.match("youtube.com/watch?v=x - Google Chrome") and bridge.LOADING.match("Adsız - Google Chrome")
+    assert not bridge.LOADING.match("Lofi - YouTube - Google Chrome")
