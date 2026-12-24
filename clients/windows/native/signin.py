@@ -72,6 +72,8 @@ def _run(argv, seconds, cancelled):
             proc.kill()
             proc.wait()
             break
+    if proc.returncode:  # for the log; an address of the sign-in is nobody else's business
+        print("\n".join(s for s in lines[-15:] if "://" not in s), file=sys.stderr, flush=True)
     last = next((s for s in reversed(lines) if "://" not in s and "Paste code" not in s), "")
     return proc.returncode, last
 

@@ -5,6 +5,7 @@ import asyncio
 import ctypes as c
 import json
 import queue
+import sys
 import threading
 import time
 from pathlib import Path
@@ -14,6 +15,9 @@ SECOND = RATE * 2  # bytes of 16-bit mono
 LIMIT_S = 60
 TAIL = SECOND // 5  # kept after the key goes up: people let go on the last syllable
 DEAF_S = 120  # the browser's recognizer is not tried again so soon after it failed
+CHUNK_MS = 30
+GONE_S = 1.0  # no sound at all for this long, not even silence: the microphone is gone
+MUTE_S = 2.0  # nothing but zeros for this long: switched off at the headset; some send zeros on after it, too
 
 _loaded = None  # (function, model): kept, loading takes longer than most sentences
 _deaf_until = 0.0
@@ -89,14 +93,118 @@ class Offline:
         self.over.set()
 
 
+class _Caps(c.Structure):  # WAVEINCAPSW
+    _fields_ = [("ids", c.c_uint16 * 2), ("version", c.c_uint32), ("name", c.c_wchar * 32), ("formats", c.c_uint32),
+                ("channels", c.c_uint16), ("reserved", c.c_uint16)]
+
+
+def microphones() -> tuple:
+    """Windows' sound inputs at this moment: the number of the preferred one, then their names."""
+    winmm, caps, first, flags, names = c.WinDLL("winmm"), _Caps(), c.c_uint32(0xFFFFFFFF), c.c_uint32(), []
+    for i in range(winmm.waveInGetNumDevs()):
+        if winmm.waveInGetDevCapsW(c.c_void_p(i), c.byref(caps), c.sizeof(caps)) == 0:
+            names.append(caps.name)
+    winmm.waveInMessage(c.c_void_p(-1), 0x2015, c.byref(first), c.byref(flags))  # DRVM_MAPPER_PREFERRED_GET
+    return first.value, *names
+
+
+_known = None  # microphones() as the sound library knows them: it looks only when it starts
+
+
+def sound_library(again=False):
+    """sounddevice, knowing the microphones there are now. Looking anew ends the streams that are open."""
+    global _known
+    fresh, now = "sounddevice" not in sys.modules, microphones()
+    import sounddevice
+    if not fresh and (again or now != _known):
+        sounddevice._terminate()
+        sounddevice._initialize()
+    _known = now
+    return sounddevice
+
+
+class Microphone:
+    """The microphone Windows prefers, also after it was switched off and on, unplugged or replaced by another."""
+
+    def __init__(self):
+        self.stream, self.sound = None, asyncio.Queue()
+
+    def open(self, again=False):
+        """again: the library has to look for the microphones anew. Otherwise the stream so far goes on until the new one runs."""
+        if again or microphones() != _known:
+            self.close()
+        library, old, loop = sound_library(again), self.stream, asyncio.get_running_loop()
+
+        def heard(data, frames, at, status):
+            loop.call_soon_threadsafe(self.sound.put_nowait, bytes(data))
+        stream = library.RawInputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=RATE * CHUNK_MS // 1000, callback=heard)
+        stream.start()
+        self.stream = stream
+        if old:
+            old.close()
+
+    def close(self):
+        stream, self.stream = self.stream, None
+        if stream:
+            try:
+                stream.close()
+            except Exception as exc:  # its device is gone
+                print(f"microphone: {exc}", file=sys.stderr, flush=True)
+
+    async def chunks(self):
+        """The sound; None now and then while there is none, so that the listener can stop."""
+        looked = last = time.monotonic()
+        mute, patience, again = 0.0, MUTE_S, False
+        try:
+            while True:
+                try:
+                    if self.stream is None:
+                        self.open(again)
+                        last = time.monotonic()
+                    elif time.monotonic() - looked > 1:
+                        looked = time.monotonic()
+                        if microphones() != _known:
+                            print(f"microphone: changed to {microphones()}", file=sys.stderr, flush=True)
+                            self.open()
+                    elif mute > patience:
+                        mute, patience = 0.0, min(patience * 2, 16)
+                        self.open()
+                except Exception as exc:  # there is none now
+                    if not again:
+                        print(f"microphone: {exc}", file=sys.stderr, flush=True)
+                    self.close()
+                    again = True
+                    yield None
+                    await asyncio.sleep(.5)
+                    continue
+                try:
+                    chunk = await asyncio.wait_for(self.sound.get(), .3)
+                except asyncio.TimeoutError:
+                    if time.monotonic() - last > GONE_S:
+                        print("microphone: no sound comes from it", file=sys.stderr, flush=True)
+                        self.close()
+                        again = True
+                    yield None
+                    continue
+                last, again = time.monotonic(), False
+                if any(chunk):
+                    mute, patience = 0.0, MUTE_S
+                else:
+                    mute += CHUNK_MS / 1000
+                yield chunk
+        finally:
+            self.close()
+
+
 def recognizer(on_text=None, offline=False, lang="tr-TR"):
     """The best one there is now."""
+    global _deaf_until
     if not offline and time.monotonic() > _deaf_until:
         import ear
         try:
             return ear.ear.listen(lang, on_text)
         except (ear.Deaf, OSError):
-            pass
+            _deaf_until = time.monotonic() + DEAF_S
     return Offline(on_text)
 
 
@@ -118,8 +226,7 @@ class Released(threading.Event):
 def listen(emit, released: Released, partial, said, offline=False) -> str:
     """Record until the key goes up; the words said. Hands-free: said(text) after
     each sentence, and "" at the end. partial(text): the words so far."""
-    from freefall.audio.sources import mic_chunks
-    told, heard, end, total = 0, [], None, 0
+    told, heard, end, total, lost = 0, [], None, 0, False
 
     def on_text(done, open):
         nonlocal told
@@ -133,15 +240,30 @@ def listen(emit, released: Released, partial, said, offline=False) -> str:
     session = recognizer(on_text, offline)
 
     async def collect():
-        nonlocal session, told, end, total
-        async for chunk, _ in mic_chunks():
-            if not total:
+        nonlocal session, told, end, total, lost
+        quiet = time.monotonic()
+        async for chunk in Microphone().chunks():
+            if chunk is None:
+                if released.is_set():
+                    return
+                if not lost and time.monotonic() - quiet > GONE_S:
+                    lost = True
+                    emit("deaf")
+                continue
+            quiet = time.monotonic()
+            if lost or not total:
+                lost = False
                 emit("listening")
             total += len(chunk)
             if released.hands and session.over.is_set():  # it ends by itself after a long silence
+                if session.error:
+                    print(f"recognizer: {session.error}", file=sys.stderr, flush=True)
                 if not _failed(session) and session.error and isinstance(session, Offline):
                     raise session.error
                 session, told = recognizer(on_text, offline), 0
+            elif released.hands and not offline and isinstance(session, Offline) and not session.open and time.monotonic() > _deaf_until:
+                session.feed(None)  # it only stood in for the better one: that is tried again between two sentences
+                session, told = recognizer(on_text), 0
             session.feed(bytes(chunk))
             if released.hands:
                 heard.clear()
@@ -162,7 +284,7 @@ def listen(emit, released: Released, partial, said, offline=False) -> str:
         return ""
     if total < SECOND // 5:
         session.feed(None)
-        raise RuntimeError("Ses alınamadı. Tuşu basılı tutup konuşun.")
+        raise RuntimeError("Mikrofon bağlı değil. Kulaklığını kontrol et." if lost else "Ses alınamadı. Tuşu basılı tutup konuşun.")
     emit("decoding")
     try:
         text = session.finish()

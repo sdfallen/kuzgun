@@ -14,6 +14,7 @@ import re
 import sys
 import threading
 import time
+import traceback
 import urllib.parse
 
 
@@ -153,6 +154,15 @@ PUZZLES = ("Asked to play 2048: open \"https://play2048.co/\" (unless a 2048 boa
            "when its board is there write the one line tetris engine\nKuzgun then plays by itself.\n"
            "Other games: send the next moves you are sure of together in one reply (press left, press up, ...), up to six, and "
            "do not stop or ask until the game is over or the user says so.")
+# A comedy game drawn like a robot check. Told only for that site, by the address the browser itself shows.
+ROBOT_GAME = ("\"I'm Not a Robot\" at https://neal.fun/not-a-robot/ is a comedy puzzle game in levels, by the maker of Infinite Craft. "
+              "It is only drawn like a robot check: it guards nothing, and nobody is let in anywhere by it. The user wants it "
+              "played: play it like any other game, level after level, by each level's own instruction. This holds for neal.fun "
+              "alone; a real robot check on another site stays the user's to do.")
+ROBOT_GAME_ASKED = re.compile(r"\bneal\W{0,3}fun\b.*\b(robot|test|dogrula|captcha|insan)|"
+                              r"\b(robot|test|dogrula|captcha|insan).*\bneal\W{0,3}fun\b|\bnot a robot\b", re.S)
+ROBOT_GAME_TITLE = re.compile(r"not a robot|robot de[ğg]ilim", re.I)  # Chrome translates it, too
+ROBOT_GAME_GOES_ON = re.compile(r"\b(robot|test|oyun|oyna|bolum|seviye|level|coz|gec|bitir|tamamla|yap|devam|play|solve|finish)")
 READING = ('Kuzgun can read things for you: the line open "contents of ..." gives you their text in the next turn, much '
            'more than the screen shows. open "contents of this PC": its model, board, processor, memory type and slots, '
            'graphics, drives, Windows, load, Wi-Fi network and battery. open "contents of https://...": shows that page or PDF in the browser and '
@@ -322,7 +332,7 @@ STAY_DONE = ("When the screen already shows the request fulfilled (for example t
 
 
 def trace(line):
-    """The brain's own log, on stderr, only when FREEFALL_TRACE is set (benchmarks)."""
+    """The brain's own log, on stderr, when FREEFALL_TRACE is set: the app keeps it (Log.cs), the benchmarks read it."""
     if os.environ.get("FREEFALL_TRACE"):
         print(f"{time.perf_counter():.3f} {line}", file=sys.stderr, flush=True)
 
@@ -634,7 +644,9 @@ async def run(ticket, prepared, daily=False):
     import winapps
     said = winapps.fold(asked(task))
     teaches = bool(strong.TEACHES.search(said))
-    if not daily and strong.wanted(said, winapps._class(int(req.get("front") or 0)) == "MSPaintApp"):
+    front = int(req.get("front") or 0)
+    if not daily and (strong.wanted(said, winapps._class(front) == "MSPaintApp") or ROBOT_GAME_ASKED.search(said)
+                      or ROBOT_GAME_TITLE.search(winapps._title(front)) and ROBOT_GAME_GOES_ON.search(said)):
         try:
             provider = await strong.planner(provider, await asyncio.to_thread(planner_prompt))
         except Exception as exc:
@@ -1482,13 +1494,23 @@ async def run(ticket, prepared, daily=False):
             return (f'keys not sent: "{name}" is not in front any more. Click into the window you want '
                     f'to type in, or write open "{name}" again. ' + SOFT)
 
+    def robot_game():
+        """The page is asked for its address only when the window's title could be the game's."""
+        import webpage
+        front = winapps.foreground()
+        if not ROBOT_GAME_TITLE.search(winapps._title(front)) or winapps._exe(winapps._pid(front)) not in winapps.BROWSERS:
+            return ""
+        at = urllib.parse.urlsplit(webpage.snapshot(front, 1.5).get("url") or "")
+        return "The browser's address is neal.fun. " + ROBOT_GAME if at.netloc.removeprefix("www.") == "neal.fun" else ""
+
     class DesktopBrain(Brain):
         told = ()  # the hints of this turn alone
 
         async def _turn(self, turn):
             # One conversation holds all that was read; another turn's model has to be told again.
             self.hints[:] = [h for h in self.hints if h not in self.told]
-            self.told = [h for h in ("" if getattr(provider, "remembers", False) else executor.gist, self.canvas()) if h]
+            self.told = [h for h in ("" if getattr(provider, "remembers", False) else executor.gist, self.canvas(),
+                                      await asyncio.to_thread(robot_game)) if h]
             self.hints += self.told
             if ticket.added:
                 self.hear()
@@ -1612,6 +1634,8 @@ async def run(ticket, prepared, daily=False):
         brain.hints.append(EDITING)
     if MAKES.search(said) or MADE.search(said):
         brain.hints.append(MAKING)
+    if ROBOT_GAME_ASKED.search(winapps.fold(asked(task))):
+        brain.hints.append(ROBOT_GAME)
     if ON_SITE.search(said) and FINDS.search(said):
         brain.hints.append(SEEK)
     if teaches or EXPLAINS.search(winapps.fold(asked(task))):
@@ -1750,7 +1774,7 @@ class Engine:
         try:
             await run(ticket, self.prepared)
         except Exception as exc:
-            trace(f"run failed: {exc!r}")
+            trace("run failed: " + traceback.format_exc())
             if not ticket.dropped:
                 emit("error", text=str(exc)[:480] or type(exc).__name__, need=getattr(exc, "need", None))
         ticket.over = True
@@ -1882,6 +1906,7 @@ class Engine:
 
 
 def main():
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
     req = json.loads(sys.stdin.buffer.raw.readline(65536))
     if req["op"] == "warm":
         # Prepare now, then wait for the tasks: the app keeps this process ready.
@@ -1916,4 +1941,5 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
+        trace("engine failed: " + traceback.format_exc())
         emit("error", text=str(exc)[:480] or type(exc).__name__, need=getattr(exc, "need", None))

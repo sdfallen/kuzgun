@@ -16,13 +16,14 @@ HOST = """
 import asyncio, runpy, sys
 sys.path.insert(0, r"{engine}")
 from freefall.audio import sources
-async def mic_chunks(*a, **k):
+import speech
+async def chunks(self):
     pcm, rate = sources.read_wav(r"{wav}")
     pcm = sources.resample(pcm, rate, 16000) + bytes(64000)
     for i in range(0, len(pcm), 3200):
         await asyncio.sleep(.1)
-        yield pcm[i:i + 3200], 0.0
-sources.mic_chunks = mic_chunks
+        yield pcm[i:i + 3200]
+speech.Microphone.chunks = chunks
 sys.argv = ["bridge.py"]
 runpy.run_path(r"{engine}\\bridge.py", run_name="__main__")
 """

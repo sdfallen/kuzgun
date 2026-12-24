@@ -115,6 +115,12 @@ partial class Desktop {
         Require(Label("NoticeText").Text.Contains("doğrulandı"),"account");
         Start("account",new{op="account",model=Models[0]});await Until(()=>child==null,45000);
         Require(Label("NoticeText").Text=="Claude oturumu doğrulandı.","Claude account");
+        Require(Log.Plain("12.5 cmd 3.1  type \"gizli söz\"")=="12.5 cmd 3.1  type (9 harf)"&&!Log.Plain("12.5   posted: unicode('gizli')").Contains("gizli")
+            &&Log.Plain("12.5 cmd 1.1  click 519 243")=="12.5 cmd 1.1  click 519 243","the log leaves out what was typed");
+        var log=Path.GetFullPath("log-copy.txt");Log.Copy(log);
+        var written=File.ReadAllText(log);
+        Require(written.Contains("=== Kuzgun 0.5.1 açıldı. Windows")&&written.Contains("bildirim: Claude oturumu doğrulandı.")&&written.Contains(" kapandı, kod "),"the log keeps what happened");
+        Require(composer.ContextMenu.Items.OfType<MenuItem>().Any(m=>(string)m.Header==LogTitle)&&tray.ContextMenuStrip.Items.Cast<System.Windows.Forms.ToolStripItem>().Any(m=>m.Text==LogTitle),"the log is in both menus");
 
         Console.WriteLine("render tier "+(RenderCapability.Tier>>16));
         HideNotice();await Task.Delay(300);

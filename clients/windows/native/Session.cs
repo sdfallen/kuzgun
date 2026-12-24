@@ -44,12 +44,13 @@ partial class Desktop {
         var info=new ProcessStartInfo(Path.Combine(engine,"python.exe"),"-I -B -u bridge.py"){
             WorkingDirectory=engine, UseShellExecute=false,CreateNoWindow=true,
             RedirectStandardInput=true, RedirectStandardOutput=true,RedirectStandardError=true,
-            StandardOutputEncoding=Encoding.UTF8
+            StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8
         };
         foreach(string k in info.EnvironmentVariables.Keys.Cast<string>().ToArray())
             if(k.EndsWith("_API_KEY",StringComparison.OrdinalIgnoreCase)||
                k.StartsWith("FREEFALL_",StringComparison.OrdinalIgnoreCase)&&k!="FREEFALL_CODEX_BIN")
                 info.EnvironmentVariables.Remove(k);
+        info.EnvironmentVariables["FREEFALL_TRACE"]="1"; // what it does goes to the log
         var p=new Process{StartInfo=info};
         p.OutputDataReceived+=(s,e)=>{
             if(e.Data==null)return;
@@ -64,12 +65,14 @@ partial class Desktop {
                 catch(Exception ex){Stop();Fail("Motor yanıtı okunamadı. "+ex.Message);}
             }));
         };
-        p.ErrorDataReceived+=(s,e)=>{}; // never persist model or diagnostic output
-        p.Start();
+        int id=0;
+        p.ErrorDataReceived+=(s,e)=>{if(!string.IsNullOrEmpty(e.Data))Log.Engine(id,e.Data);};
+        p.Start();id=p.Id;
         try{p.PriorityClass=ProcessPriorityClass.BelowNormal;}catch(Exception){} // the composer keeps its frames
         p.BeginOutputReadLine();p.BeginErrorReadLine();
         System.Threading.Tasks.Task.Run(()=>{
             p.WaitForExit();
+            Log.Write("motor "+id+" kapandı, kod "+p.ExitCode);
             composer.Dispatcher.BeginInvoke(new Action(()=>{
                 if(spare==p){spare=null;p.Dispose();}
                 else Finish(p);
@@ -228,6 +231,8 @@ partial class Desktop {
             break;
         case "listening":
             Listening(true);Heard("Dinleniyor…");break;
+        case "deaf": // it goes on by itself when the microphone is back
+            Heard("Mikrofon bağlı değil…");break;
         case "caption":
             overlay.Subtitles.Say(text);break;
         case "partial":
@@ -268,6 +273,7 @@ partial class Desktop {
         case "end":
             started=true;overlay.Rest();
             string status=d.S("status");
+            Log.Write("görev bitti: "+status+" "+text);
             if(status=="done"||status=="unverified"){
                 if(!answered){Say("assistant",text!=""?text:"Tamamlandı.");overlay.Say(text!=""?text:"Tamamlandı.",Pill());}
                 HideNotice();

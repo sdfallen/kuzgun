@@ -110,8 +110,8 @@ def _speakers(over):
 
 
 def _microphone(over):
-    import sounddevice
-    with sounddevice.RawInputStream(samplerate=16000, channels=1, dtype="int16", blocksize=CHUNK // 2) as stream:
+    from speech import sound_library
+    with sound_library().RawInputStream(samplerate=16000, channels=1, dtype="int16", blocksize=CHUNK // 2) as stream:
         while not over():
             yield bytes(stream.read(CHUNK // 2)[0])
 

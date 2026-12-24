@@ -98,7 +98,7 @@ WPF + Win32 sistemdeki .NET Framework ile çalışır. Ayrı web tarayıcı moto
 
 - Görev yokken bir motor ve bir model süreci hazır bekler; ilk adım bu yüzden bir saniyenin altındadır. Animasyonlar yalnız hareket sırasında çalışır ve 60 FPS hedefler. Görevde 5 kare/sn, uzun kenar 1280, değişim filtresi, beş karelik halka, uzun beklemeler için bir güne kadar görev süresi. Otomatik ikinci bulut karar modeli yok.
 - Ana pencere başlangıç ölçümü bu makinede yaklaşık 76–77 MiB çalışma kümesi. Python, Codex ve ses modeli bu ölçüme dahil değildir. Vosk Türkçe dosyaları yaklaşık 56 MiB, çalışma zamanı DLL'leri yaklaşık 52 MiB. Kısa Türkçe CPU çözümlemesi için tercih edildi. Daha büyük Whisper veya Parakeet ailesi indirilmedi.
-- Ayarlar %LOCALAPPDATA%\FreefallDesktop altında saklanır. Görev metinleri ve ses kayıtları bu panel tarafından diske yazılmaz. OpenAI tarafındaki veri işleme ve ayrı Codex uygulamasının kendi kayıtları bu kapsamda değildir.
+- Ayarlar %LOCALAPPDATA%\FreefallDesktop altında saklanır. Aynı klasördeki kuzgun.log (en çok iki dosya, ikişer MB; Log.cs) istekleri, motorun adımlarını, süreleri ve hataları tutar; yazdırılan veya okunan metnin kendisi değil uzunluğu yazılır, ses kaydedilmez, hiçbir yere kendiliğinden gönderilmez. Menüdeki “Log dosyasını masaüstüne çıkar” bir kopyasını masaüstüne ve panoya koyar. OpenAI tarafındaki veri işleme ve ayrı Codex uygulamasının kendi kayıtları bu kapsamda değildir.
 - Bilgisayar kontrolü deneysel kalır. Pencere yakalama içeriğin doğruluğunu kanıtlamaz. Gelen görüntülerdeki talimatlar güvenilmez olabilir. Doğrulayamadığın bir işlemi reddet.
 
 ## Yeniden derleme ve doğrulama

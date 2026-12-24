@@ -18,7 +18,7 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 
 [assembly:AssemblyTitle("Kuzgun")] // how the Task Manager calls it
 [assembly:AssemblyProduct("Kuzgun")]
-[assembly:AssemblyVersion("0.5.0.0")]
+[assembly:AssemblyVersion("0.5.1.0")]
 
 partial class Desktop {
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd,int id,uint flags,uint key);
@@ -77,7 +77,7 @@ partial class Desktop {
     // GPT-6.1 Terra and custom names through their Codex CLI (ChatGPT plan).
     static readonly string[] Models={"claude-cli:claude-haiku-5-5","claude-cli:claude-sonnet-5-6","gpt-6.1-terra",null,"demo"};
     static readonly string[] Paces={"En hızlı","Dengeli (adımları izleyebilirsin)","Dikkatli (yavaş yavaş gösterir)"};
-    static readonly string[] ModelTitles={"Claude Haiku 5.5 (en hızlı)","Claude Sonnet 5.5","GPT-6.1 Terra (Codex)","Özel Codex modeli","Çevrimdışı örnek"};
+    static readonly string[] ModelTitles={"Claude Haiku 5.5 (en hızlı)","Claude Sonnet 5.6","GPT-6.1 Terra (Codex)","Özel Codex modeli","Çevrimdışı örnek"};
     const int Custom=3, Demo=4;
     string Model=>modelChoice==Custom?modelName:Models[modelChoice];
 
@@ -106,6 +106,7 @@ partial class Desktop {
             prefs=testPrefs;
             engine=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"stage","engine");
         }
+        Log.Open(Path.GetDirectoryName(prefs));
         using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Composer.xaml"))
             composer=(Window)XamlReader.Load(stream);
         handle=Data.Unseen(composer,ToolWindow); // never part of the screen the model sees
@@ -151,6 +152,7 @@ partial class Desktop {
         var menu=new Forms.ContextMenuStrip();
         menu.Items.Add("Kuzgun’u aç",null,(s,e)=>Appear());
         menu.Items.Add("Görevi durdur",null,(s,e)=>Stop());
+        menu.Items.Add(LogTitle,null,(s,e)=>HandLog());
         menu.Items.Add("Çıkış",null,(s,e)=>Quit());
         tray.ContextMenuStrip=menu;
 
@@ -280,6 +282,7 @@ partial class Desktop {
         if(child!=null&&!spoken&&!change)return;
         text=(text??Draft.Text).Trim();
         if(text=="")return;
+        Log.Write((change?"görev sırasında istek":"istek")+(spoken?" (sesli)":"")+", "+Model+": "+text);
         answered=false;
         HideNotice();
         if(change){
@@ -385,6 +388,7 @@ partial class Desktop {
     }
     void ClearChat(){history.Clear();overlay.Caption.Fade();}
     void Notice(string text,string icon="\uE946",bool retry=false,int ms=0,string button=null,Action act=null){
+        Log.Write("bildirim: "+text);
         noticeTimer?.Stop();
         Label("NoticeText").Text=text;Label("NoticeIcon").Text=icon;
         if(act==null&&retry&&lastTask!=""){button="Tekrar dene";act=()=>Submit(lastTask);}
@@ -499,6 +503,7 @@ partial class Desktop {
         add("Bağlantıyı denetle",()=>Start("account",new{op="account",model=Model}));
         add("Konuşmayı unut",ClearChat);
         add("Aklında tuttukları…",OpenMemory);
+        add(LogTitle,HandLog);
         var hush=new MenuItem{Header="Canlı altyazıyı kapat"};
         hush.Click+=(s,e)=>{Send(child??spare,new{op="hush"});overlay.Subtitles.Say("");};
         menu.Opened+=(s,e)=>hush.Visibility=overlay.Subtitles.IsVisible?Visibility.Visible:Visibility.Collapsed;
@@ -515,6 +520,19 @@ partial class Desktop {
             if(!File.Exists(file)){Directory.CreateDirectory(Path.GetDirectoryName(file));File.WriteAllText(file,"");}
             Process.Start("notepad.exe","\""+file+"\"");
         }catch(Exception){}
+    }
+    const string LogTitle="Log dosyasını masaüstüne çıkar";
+    /// A copy of the log to send to someone: on the desktop, and ready to be pasted into a chat.
+    void HandLog(){
+        try{
+            var copy=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                "Kuzgun-log "+DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss")+".txt");
+            Log.Copy(copy);
+            bool pasted=true;
+            try{Clipboard.SetFileDropList(new System.Collections.Specialized.StringCollection{copy});}
+            catch(System.Runtime.InteropServices.ExternalException){pasted=false;} // another program holds the clipboard
+            Notice("Log masaüstünde."+(pasted?" Kopyalandı da: WhatsApp’ta sohbete yapıştırıp gönder.":""),Ok,ms:9000);
+        }catch(Exception ex){Fail("Log çıkarılamadı. "+ex.Message);}
     }
     void Preferences(){
         UnregisterHotKey(handle,2);
@@ -615,12 +633,12 @@ partial class Desktop {
             if(!owner){MessageBox.Show("Kuzgun zaten açık.");return;}
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
             app.DispatcherUnhandledException+=(s,e)=>{
-                e.Handled=true;
+                e.Handled=true;Log.Write("HATA "+e.Exception);
                 MessageBox.Show(e.Exception.GetBaseException().Message,"Kuzgun • Hata");
                 app.Shutdown(1);
             };
             try{new Desktop();app.Run();}
-            catch(Exception ex){MessageBox.Show(ex.GetBaseException().Message,"Kuzgun");}
+            catch(Exception ex){Log.Write("HATA "+ex);MessageBox.Show(ex.GetBaseException().Message,"Kuzgun");}
         }
     }
 }

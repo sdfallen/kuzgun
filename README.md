@@ -44,6 +44,8 @@ Kuzgun ekranın üstünde küçük bir yazı hapı olarak durur. Ne istediğini 
 
 Windows 10 (2004 ve üzeri) veya Windows 11, 64 bit.
 
+**Sorun olursa:** Kuzgun'a sağ tıkla, **Log dosyasını masaüstüne çıkar**'ı seç ve çıkan dosyayı gönder. Dosya kopyalanmış da olur, sohbete yapıştırman yeter. İçinde isteklerin, Kuzgun'un adımları ve hatalar vardır; yazdırdığın metinlerin yalnızca uzunluğu yazılır. Kendiliğinden hiçbir yere gönderilmez.
+
 Kuzgun görevleri onay sormadan, gerçek fare ve klavye girdisiyle yapar. Çalışırken ekran görüntüsünü ve yazdığını seçili yapay zekâ modeline gönderir.
 
 ## Hangi modeli kullanır

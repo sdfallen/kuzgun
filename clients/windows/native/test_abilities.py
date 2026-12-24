@@ -3,6 +3,7 @@ import asyncio
 import datetime
 import os
 import random
+import sys
 import threading
 import time
 import urllib.request
@@ -137,15 +138,14 @@ class Recognizer:
 
 def speak(monkeypatch, words, released, at_end):
     import speech
-    from freefall.audio import sources
     events, partial, said = [], [], []
 
-    async def mic_chunks(*a, **k):
+    async def chunks(self):
         for word in words:
-            yield word.encode().ljust(speech.SECOND // 4), 16000
+            yield word.encode().ljust(speech.SECOND // 4)
         at_end()
-        yield b" " * (speech.SECOND // 4), 16000
-    monkeypatch.setattr(sources, "mic_chunks", mic_chunks)
+        yield b" " * (speech.SECOND // 4)
+    monkeypatch.setattr(speech.Microphone, "chunks", chunks)
     monkeypatch.setattr(speech, "recognizer", lambda on_text=None, offline=False, lang="tr-TR": Recognizer(on_text))
     text = speech.listen(lambda e, **k: events.append(e), released, partial.append, said.append)
     return text, events, partial, said
@@ -189,18 +189,143 @@ def test_without_internet_the_offline_model_listens(monkeypatch):
 
         def finish(self):
             return self.text
-    from freefall.audio import sources
 
-    async def mic_chunks(*a, **k):
-        yield bytes(speech.SECOND), 16000
+    async def chunks(self):
+        yield bytes(speech.SECOND)
         released.set()
-        yield bytes(speech.SECOND), 16000
-    monkeypatch.setattr(sources, "mic_chunks", mic_chunks)
+        yield bytes(speech.SECOND)
+    monkeypatch.setattr(speech.Microphone, "chunks", chunks)
     monkeypatch.setattr(speech, "Offline", Offline)
     monkeypatch.setattr(speech, "recognizer", lambda on_text=None, offline=False, lang="tr-TR": Deaf(on_text))
     monkeypatch.setattr(speech, "_deaf_until", 0.0)
     assert speech.listen(lambda e, **k: None, released, lambda t: None, None) == "saat kaç" and len(heard) == 2
     assert speech._deaf_until > time.monotonic()  # the next words go to the offline model at once
+
+
+class Headset:
+    """A sound library with one headset. `sound`: what it sends every few ms, None: nothing any more. An unplugged
+    one is found again only by a library that looks anew."""
+
+    def __init__(self, monkeypatch):
+        import speech
+        self.plugged, self.sound, self.looks, self.opened, self.listed = True, b"\1\0", 0, 0, True
+        monkeypatch.setitem(sys.modules, "sounddevice", self)
+        monkeypatch.setattr(speech, "microphones", lambda: (0, "Headset") if self.plugged else (0xFFFFFFFF,))
+        monkeypatch.setattr(speech, "_known", (0, "Headset"))
+        monkeypatch.setattr(speech, "GONE_S", .3)
+        monkeypatch.setattr(speech, "MUTE_S", .3)
+
+    def _terminate(self):
+        self.looks += 1
+
+    def _initialize(self):
+        self.listed = self.plugged
+
+    def RawInputStream(self, callback, **k):
+        if not self.listed:
+            raise OSError("Error querying device -1")
+        self.opened += 1
+        over, born = threading.Event(), self.opened
+
+        def run():
+            while not over.wait(.01) and self.plugged:
+                if self.sound is not None and not (self.sound == b"\0\0" and born < self.opened):
+                    callback(self.sound * 480, 480, None, None)
+
+        class Stream:
+            start = threading.Thread(target=run, daemon=True).start
+            close = over.set
+        return Stream
+
+
+def listening(monkeypatch, headset, story):
+    """listen(), hands-free, while `story(released, events)` happens."""
+    import speech
+    released, events, fed = speech.Released(), [], []
+    released.hands = True
+
+    class Heard(Recognizer):
+        def feed(self, pcm):
+            if pcm:
+                fed.append(any(pcm))
+    monkeypatch.setattr(speech, "recognizer", lambda on_text=None, offline=False, lang="tr-TR": Heard(on_text))
+    work = threading.Thread(target=speech.listen, args=(lambda e, **k: events.append(e), released, lambda t: None, lambda t: None), daemon=True)
+    work.start()
+    story(events, fed)
+    released.set()
+    work.join(3)
+    assert not work.is_alive()  # it can always be ended
+    return events
+
+
+def until(condition, seconds=8):
+    end = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < end
+        time.sleep(.01)
+
+
+def test_a_headset_that_goes_and_comes_back_is_heard_again(monkeypatch):
+    headset = Headset(monkeypatch)
+
+    def story(events, fed):
+        until(lambda: len(fed) > 5)
+        headset.plugged = False
+        until(lambda: events[-1] == "deaf")
+        before = len(fed)
+        headset.plugged = True
+        until(lambda: len(fed) > before + 5)
+    assert listening(monkeypatch, headset, story) == ["listening", "deaf", "listening"] and headset.looks
+
+
+def test_a_microphone_that_only_falls_silent_is_opened_again(monkeypatch):
+    headset = Headset(monkeypatch)
+
+    def gone(events, fed):  # still listed, but not a sample comes
+        until(lambda: len(fed) > 5)
+        headset.sound = None
+        until(lambda: events[-1] == "deaf")
+        headset.sound = b"\1\0"
+        until(lambda: events[-1] == "listening")
+    assert listening(monkeypatch, headset, gone) == ["listening", "deaf", "listening"]
+    headset = Headset(monkeypatch)
+
+    def muted(events, fed):  # zeros from the old stream: a second one is opened beside it, the library stays
+        headset.sound = b"\0\0"
+        until(lambda: headset.opened > 1)
+    assert listening(monkeypatch, headset, muted) == ["listening"] and not headset.looks
+
+
+def test_the_end_of_listening_without_a_microphone(monkeypatch):
+    headset = Headset(monkeypatch)
+    headset.plugged = headset.listed = False
+    assert listening(monkeypatch, headset, lambda events, fed: until(lambda: "deaf" in events)) == ["deaf"]
+
+
+def test_hands_free_goes_back_to_the_better_recognizer(monkeypatch):
+    import speech
+    Headset(monkeypatch)
+    released, made = speech.Released(), []
+    released.hands = True
+
+    class Offline(Recognizer):
+        feed = lambda self, pcm: None
+
+    class Browser(Recognizer):
+        feed = lambda self, pcm: None
+
+    def recognizer(on_text=None, offline=False, lang="tr-TR"):
+        made.append((Browser if time.monotonic() > speech._deaf_until else Offline)(on_text))
+        return made[-1]
+    monkeypatch.setattr(speech, "Offline", Offline)
+    monkeypatch.setattr(speech, "recognizer", recognizer)
+    monkeypatch.setattr(speech, "_deaf_until", time.monotonic() + .5)
+    work = threading.Thread(target=speech.listen, args=(lambda e, **k: None, released, lambda t: None, lambda t: None), daemon=True)
+    work.start()
+    until(lambda: len(made) == 2)
+    released.set()
+    work.join(3)
+    assert [type(m) for m in made] == [Offline, Browser] and not work.is_alive()
 
 
 def test_subtitles_keep_whole_sentences_and_the_words(monkeypatch):
@@ -936,6 +1061,16 @@ def test_a_curve_is_cut_where_the_board_ends_and_where_it_jumps():
     tangent = board.do("plot tan(x)", b, b"", (1280, 720))[1][0][1]["lines"]
     assert len(tangent) == 4 and all(y <= p[1] <= y + h for run in tangent for p in run["pts"])
     assert len(board.do('plot y = sin x "sinüs"'.replace("sin x", "sin(x)"), b, b"", (1280, 720))[1][0][1]["lines"]) == 1
+
+
+def test_the_robot_game_is_known_by_its_site():
+    import bridge
+    from winapps import fold
+    for text in ("neal.fun sitesindeki robot testini benim yerime yap", "robot testini çöz, neal.fun'da", "I'm not a robot oyununu oyna"):
+        assert bridge.ROBOT_GAME_ASKED.search(fold(text)), text
+    for text in ("robot testini yap", "neal.fun'ı aç", "siteye girerken çıkan captcha'yı çöz"):
+        assert not bridge.ROBOT_GAME_ASKED.search(fold(text)), text
+    assert "neal.fun" in bridge.ROBOT_GAME and "another site stays the user's" in bridge.ROBOT_GAME
 
 
 def test_only_hard_things_go_to_the_strong_model(monkeypatch):
