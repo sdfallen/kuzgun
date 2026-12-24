@@ -1,5 +1,5 @@
-Freefall 0.3.0 • Windows native edition
-Freefall contributors, MIT. See Freefall-LICENSE.txt.
+Kuzgun 0.5.0 • Windows
+Built on Freefall 0.3.0, Freefall contributors, MIT. See Freefall-LICENSE.txt.
 Python 3.13.17 and included libraries retain their licenses in engine.
 Vosk API 0.3.45 and vosk-model-small-tr-0.3, Alpha Cephei, Apache License 2.0.
 https://alphacephei.com/vosk/models
@@ -15,3 +15,7 @@ Unmodified, run as a separate program; its licence and source code are in engine
 pypdfium2 5.16.0, pypdfium2 team, BSD-3-Clause or Apache License 2.0, with PDFium, The PDFium Authors, BSD-3-Clause.
 https://github.com/pypdfium2-team/pypdfium2
 Unmodified; licenses are in engine\pypdfium2-5.16.0.dist-info\licenses.
+
+Inter, The Inter Project Authors, SIL Open Font License 1.1.
+https://github.com/rsms/inter
+Unmodified; the licence is in fonts\Inter-LICENSE.txt.

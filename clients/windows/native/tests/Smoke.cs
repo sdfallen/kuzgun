@@ -31,6 +31,12 @@ partial class Desktop {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string cls,string title);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h,int msg,int w,StringBuilder s);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,int msg,int w,int l);
+    [DllImport("user32.dll")] static extern bool GetWindowDisplayAffinity(IntPtr h,out uint affinity);
+    struct Spot{public int X,Y;}
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Spot p);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out Spot p);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags,int x,int y,int data,IntPtr extra);
     string Chat()=>string.Join("\n",history);
     void Require(bool test,string what){
         if(!test)throw new Exception(what+" / notice: "+Label("NoticeText").Text+" / chat: "+Chat());
@@ -88,6 +94,15 @@ partial class Desktop {
         HideNotice();
         Event(new Map{{"event","look"},{"reset","default"}});await Task.Delay(120);
         Require(((SolidColorBrush)Find<Border>("Rim").Background).Color==Color.FromArgb(0xF5,0x21,0x22,0x26),"as it came");
+        double pill()=>Find<Grid>("Composer").ActualWidth;
+        Draft.Clear();await Task.Delay(400);
+        Require(pill()==Small&&Find<Grid>("ActionRoom").ActualWidth==0,"small while there is nothing to send");
+        Draft.Text="Hava bugün nasıl olacak, şemsiye alayım mı";await Task.Delay(400);
+        Require(pill()>Small&&pill()<Wide&&Draft.LineCount==1&&Find<Grid>("ActionRoom").ActualWidth>20,"it widens with the words ("+pill()+")");
+        Draft.Text=string.Concat(Enumerable.Repeat("uzun bir istek ",12));await Task.Delay(400);
+        Require(pill()==Wide&&Draft.LineCount>1,"no wider than "+Wide);Shot("wide");
+        Draft.Clear();await Task.Delay(400);
+        Require(pill()==Small,"and small again");
         Draft.Text="taslak";
         Require(Btn("Action").IsEnabled&&!Find<FrameworkElement>("Hint").IsVisible,"send enabled with text");
         Escape();Require(Draft.Text==""&&composer.IsVisible,"Esc clears the draft");
@@ -130,18 +145,32 @@ partial class Desktop {
         Require(overlay.Caption.IsVisible,"answer written on the screen");
         // A long message stays long enough to read once it has finished typing.
         var essay=string.Concat(Enumerable.Repeat("Uzun bir yanıt cümlesi okunabilmeli. ",8));
-        overlay.Say(essay,Below());
+        overlay.Say(essay,Pill());
+        int flow=await Frames();
+        Console.WriteLine("frames per second while the words flow "+flow);
+        Require(flow>=50&&overlay.Caption.Typing,"words flow at 60 FPS ("+flow+")");
         await Until(()=>!overlay.Caption.Typing,20000);
         await Task.Delay(Caption.ReadMs(essay)-3000);
         Require(overlay.Caption.IsVisible&&overlay.Caption.Opacity>0,"long message still readable ("+essay.Length+" chars, "+Caption.ReadMs(essay)/1000+" s after typing)");
         ShotOf(overlay.Caption,"caption");
         // A folder summary: many lines, all of them on the screen.
-        overlay.Say("Bu klasör bir asistanın kaynak kodu.\n"+string.Concat(Enumerable.Repeat("- system_controller.py: dosya, komut ve sistem işlemlerini yürütür\n",11)),Below());
+        overlay.Say("Bu klasör bir asistanın kaynak kodu.\n"+string.Concat(Enumerable.Repeat("- system_controller.py: dosya, komut ve sistem işlemlerini yürütür\n",11)),Pill());
         await Until(()=>!overlay.Caption.Typing,20000);
-        Require(overlay.Caption.Top>=0&&overlay.Caption.Top+overlay.Caption.ActualHeight<=SystemParameters.WorkArea.Bottom+1,"folder summary fits on the screen ("+(int)overlay.Caption.ActualHeight+" px)");
+        Require(overlay.Caption.Plate.Top>=0&&overlay.Caption.Plate.Bottom<=SystemParameters.WorkArea.Bottom+1,"folder summary fits on the screen ("+(int)overlay.Caption.ActualHeight+" px)");
         ShotOf(overlay.Caption,"summary");
         // The agent cursor glides between targets at the display's frame rate.
-        overlay.Cursor.Appear(Dock());
+        overlay.Cursor.Appear(Dock());await Task.Delay(400);
+        // The words never lie on the composer, wherever the cursor is.
+        overlay.Say("Kısa bir yanıt.",Pill());
+        var plate=overlay.Caption.Plate;
+        Require(plate.Top>=Pill().Bottom&&Math.Abs(plate.X+plate.Width/2-Pill().X-Pill().Width/2)<20,"a resting cursor: the words come centred under the composer");
+        overlay.Aim(Pill().Right+60,Pill().Top+20,false);await Task.Delay(500);
+        Require(overlay.Cursor.Opacity>.9,"the cursor is back when it goes to work");
+        overlay.Say("Kısa bir yanıt, imleç hapın hemen yanında.",Pill());
+        Require(!overlay.Caption.Plate.IntersectsWith(Pill()),"a cursor beside the composer: the words do not lie on it");
+        overlay.Aim(700,400,false);await Task.Delay(500);
+        overlay.Say("Kısa bir yanıt, imleç uzakta.",Pill());
+        Require(Math.Abs(overlay.Caption.Plate.Top+overlay.Caption.Plate.Height/2-408)<3,"a cursor at work: the words are beside it");
         int hop=0;
         var hops=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(330)};
         hops.Tick+=(s2,e2)=>{hop++;overlay.Aim(300+(hop%3)*260,250+(hop%2)*180,hop%2==0);};
@@ -151,6 +180,10 @@ partial class Desktop {
         Console.WriteLine("frames per second while the cursor glides "+glide);
         Require(glide>=50&&overlay.Cursor.IsVisible,"cursor glides at 60 FPS ("+glide+")");
         ShotOf(overlay.Cursor,"cursor");
+        foreach(var one in new Window[]{composer,overlay.Caption,overlay.Cursor}){
+            GetWindowDisplayAffinity(new System.Windows.Interop.WindowInteropHelper(one).Handle,out uint kept);
+            Require(kept==0x11,"the model does not see "+one.GetType().Name);
+        }
         Event(new Map{{"event","aside"}});await Task.Delay(700);
         Require(!overlay.Cursor.IsVisible,"cursor docks and hides");
         await Task.Delay(400);Shot("chat");
@@ -189,7 +222,7 @@ partial class Desktop {
             Require(Running&&Label("WorkTitle").Text=="“saat kaç”","spoken words start the task");
             await Until(()=>child==null);
         }
-        Require(Chat().Contains("Freefall: Saat ")&&spare!=null&&spare.Id==engine,"spoken task answered by the same engine");
+        Require(Chat().Contains("Kuzgun: Saat ")&&spare!=null&&spare.Id==engine,"spoken task answered by the same engine");
         HideNotice();ClearChat();await Task.Delay(300);
 
         // The microphone tapped: it stays open, and every sentence is a request of its own.
@@ -206,6 +239,43 @@ partial class Desktop {
         CloseMic();
         Require(!hands&&!Find<FrameworkElement>("Wave").IsVisible&&Label("Hint").Text=="Bilgisayarı kontrol et","a second tap closes it");
         HideNotice();ClearChat();
+
+        // A lesson: a place for it, a triangle and two sentences, written and drawn at 60 FPS; the answer waits for its end.
+        Map part(string verb,Map what)=>new Map{{"event","draw"},{"verb",verb},{"args",what},{"width",1280},{"height",720},
+            {"x",0.0},{"y",0.0},{"w",SystemParameters.PrimaryScreenWidth},{"h",SystemParameters.PrimaryScreenHeight}};
+        object[] at(params double[] p)=>p.Cast<object>().ToArray();
+        Event(part("ellipse",new Map{{"x",60},{"y",60},{"w",300},{"h",80}}));
+        Event(part("sheet",new Map{{"x",200.0},{"y",200.0},{"w",880.0},{"h",400.0},{"calm",false},{"ground","#ffffff"},{"beside",true},
+            {"words",new Map{{"x",666.0},{"y",200.0},{"w",410.0},{"h",400.0}}}}));
+        Event(part("figure",new Map{{"lines",new object[]{new Map{{"pts",new object[]{at(300,340),at(380,470),at(550,470),at(300,340)}},{"color","blue"},{"width",3.0},{"tip",false},{"dashed",false}}}},
+            {"notes",new object[]{new Map{{"x",460.0},{"y",484.0},{"text","8 cm"},{"color","blue"},{"size",14},{"of","taban"}}}}}));
+        Event(part("explain",new Map{{"text","En büyük açı, en uzun kenarın karşısındadır."},{"color","red"}}));
+        Event(part("explain",new Map{{"text","Kosinüs teoremi: 13² = 7² + 8² - 2·7·8·cos θ"},{"color","blue"}}));
+        Require(overlay.Teaching,"a lesson begins");
+        await Task.Delay(700);
+        int drawn=await Frames();
+        Console.WriteLine("frames per second during a lesson "+drawn);
+        Require(drawn>=50&&overlay.Teaching,"written and drawn at 60 FPS ("+drawn+")");
+        overlay.Say("Cevap 120 derece.",Pill());
+        Require(!overlay.Caption.Typing,"the answer waits for the lesson");
+        await Until(()=>!overlay.Teaching,9000);await Task.Delay(150);
+        Require(overlay.Caption.IsVisible,"then it is written");
+        GetWindowDisplayAffinity(new System.Windows.Interop.WindowInteropHelper(overlay).Handle,out uint hidden);
+        Require(hidden==0x11,"the model does not see what it drew");
+        ShotOf(overlay,"lesson");
+        overlay.Rest();await Task.Delay(300);
+        Require(overlay.IsVisible,"the lesson stays after the task");
+        int marks=overlay.Marks;
+        mouse_event(0x800,0,0,0,IntPtr.Zero);await Task.Delay(700); // the user's wheel, by no notch at all
+        Require(marks==2&&overlay.Marks==1&&overlay.IsVisible,"a turn of the wheel takes the mark away, not the lesson");
+        var cross=Application.Current.Windows.OfType<Cross>().Single(w=>w.IsVisible);
+        var button=new System.Windows.Interop.WindowInteropHelper(cross).Handle;
+        var middle=cross.PointToScreen(new Point(14,14));
+        Require(WindowFromPoint(new Spot{X=(int)middle.X,Y=(int)middle.Y})==button,"its X can be pressed");
+        GetCursorPos(out Spot before);SetCursorPos((int)middle.X,(int)middle.Y);await Task.Delay(60);
+        mouse_event(2,0,0,0,IntPtr.Zero);mouse_event(4,0,0,0,IntPtr.Zero);await Task.Delay(400);
+        SetCursorPos(before.X,before.Y);
+        Require(!overlay.IsVisible&&!cross.IsVisible,"and the lesson goes with it");
 
         overlay.Subtitles.Say("Toplantı saat üçte başlıyor,\nlütfen geç kalmayın.");
         await Task.Delay(400);

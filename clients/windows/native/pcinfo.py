@@ -46,9 +46,13 @@ def _ask(script: str) -> dict:
     return json.loads(out.decode("utf-8-sig") or "{}")
 
 
+def _kept() -> str:
+    return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Freefall", "pc.json")
+
+
 def parts() -> dict:
     """The hardware, kept on disk for a day like the Start-menu list."""
-    path = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Freefall", "pc.json")
+    path = _kept()
     with _lock:
         try:
             if time.time() - os.path.getmtime(path) < FRESH_S:
@@ -97,6 +101,21 @@ def load() -> dict:
     idle, kernel, user = (b.value - a.value for a, b in zip(*times))  # kernel time holds the idle time
     top = sorted(held.items(), key=lambda p: -p[1])[:8]
     return {"cpu": round(100 * (1 - idle / max(1, kernel + user))), "top": [{"n": n, "m": m >> 20} for n, m in top]}
+
+
+def brief() -> str:
+    """This PC in one line, when its parts are known already. However old: the first task does not wait for them."""
+    try:
+        with open(_kept(), encoding="utf-8") as f:
+            about = describe(json.load(f))
+    except (OSError, ValueError):
+        return ""
+    lines = dict(line.partition(": ")[::2] for line in about if not line.startswith((" ", "Graphics")))
+    cards = [line.partition(": ")[2].partition(",")[0] for line in about if line.startswith("Graphics")]
+    cards.sort(key=lambda c: "Intel" in c)  # beside another one, Intel's is not what games use
+    ram = lines.get("Memory", "").partition(" in ")[0]
+    return "; ".join(x for x in (lines.get("Model"), lines.get("Processor", "").partition(",")[0], ram and ram + " memory", "graphics " + " and ".join(cards),
+                                 lines.get("System")) if x)
 
 
 def warm() -> None:
@@ -291,5 +310,6 @@ def facts(disk: bool = False) -> str:
     import quick
     return "\n".join(["This computer", *describe(_quiet(parts)), *now(_quiet(load)), *(_quiet(network) or []), quick.battery(),
                       *(space() if disk else []),
-                      "These lines say what the PC has. Whether a part fits, what is the most it takes, what it can run or "
-                      "whether something is supported is not here: search the web for the model's name above and that question."])
+                      "These lines are read from the PC itself: when what was asked is in them (its model, slots, memory, space), answer "
+                      "now, no search. Only whether a part fits, what is the most it takes, what it can run or whether something is "
+                      "supported is not here: when that was asked, search the web for the model's name above and that question."])

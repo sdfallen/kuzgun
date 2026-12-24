@@ -390,6 +390,16 @@ def parse_line(
     elif tidy := re.fullmatch(r'arrange (?:windows|((?:"[^"]+"[ ,]*)+?)(?: (?:to )?(full|left|right|(?:top|bottom)(?: left| right)?))?)', s):
         names = " | ".join(re.findall(r'"([^"]+)"', tidy[1] or ""))
         s = f'open "arrange {names} > {tidy[2]}"' if tidy[2] else f'open "arrange windows {names}'.rstrip() + '"'
+    elif due := re.fullmatch(r'remind (?:(off|list)|"(.+)" ((?:in|at|daily) [\d.,:T -]+?)(?: min(?:ute)?s?)?)', s):
+        s = f'open "remind {due[1] or due[3] + " " + due[2]}"'
+    elif page := re.fullmatch(r'(make|change page):? "(.+)"', s, re.S):
+        s = f'open "{page[1].split()[0]} page {" ".join(page[2].replace(chr(92) + "n", " ").split())}"'
+    elif edit := re.fullmatch(r'edit ((?:"[^"]+"[ ,]*)+):? ?([^":].*)', s, re.S):
+        paths = re.sub(r"[\\/]+", "/", " | ".join(re.findall(r'"([^"]+)"', edit[1])))
+        s = "open " + quote(f"edit {paths} > {edit[2]}")
+    elif re.match(r'(board (blank )?x\b|plot \S|explain ")', s):
+        # A lesson on the screen (board.py of the Windows app): it only draws on the overlay.
+        return Command("text", {"text": s, "lesson": s}, s, index)
     elif s == "undo files":
         s = 'open "files undo"'
     elif play := re.fullmatch(r'play (newest )?"(.+)"', s):
@@ -462,7 +472,7 @@ def parse_line(
         if verb == "open" and text.startswith("clipboard ") and len(text) <= MAX_TYPE_CHARS:
             return Command(verb, {"text": text}, raw, index)  # lines of its own are part of it
         if verb == "open":
-            if not (text.strip() and len(text) <= (MAX_STROKE_CHARS if text.startswith(("paint ", "files ")) else MAX_OPEN_CHARS) and text.isprintable()):
+            if not (text.strip() and len(text) <= (MAX_STROKE_CHARS if text.startswith(("paint ", "files ", "edit ", "make page ", "change page ")) else MAX_OPEN_CHARS) and text.isprintable()):
                 return bad(f"open needs an app, folder or link (1-{MAX_OPEN_CHARS} printable chars)")
             if error := link_error(text):
                 return bad(error)

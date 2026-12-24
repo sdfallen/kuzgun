@@ -9,7 +9,8 @@ import time
 from ctypes import wintypes
 
 import winapps
-from freefall.act import windows
+from freefall.act import interrupt_win, windows
+from freefall.act.events import OSEvent
 from freefall.act.windows import KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_NAMES, WindowsBackend
 
 BURST = 20  # characters in one go; a check of the window in front goes between
@@ -27,12 +28,27 @@ class Elsewhere(RuntimeError):
     """Another window came to the front while text was being written."""
 
 
+HOVER_S = .02
+TOUCHED_S = .55  # Chrome takes the mouse for an echo of the finger this long after a tap
+
+
 class Typist(WindowsBackend):
     max_type_chars = 20000
 
     def __init__(self):
         super().__init__()
         self.into, self.typed, self.clipboard = 0, 0, Clipboard()
+
+    def post(self, e) -> None:
+        if e.kind == "mouse_down" and (left := interrupt_win.tapped_at + TOUCHED_S - time.monotonic()) > 0 \
+                and winapps._class(winapps.foreground()).startswith("Chrome_"):
+            time.sleep(left)
+        if e.kind in ("mouse_down", "mouse_drag", "scroll") and e.x is not None and winapps.let_through(e.x, e.y):
+            # The window under the pill has not seen the pointer come: a ribbon takes no press without that.
+            for beside in (1, 0):
+                super().post(OSEvent("mouse_move", e.x + beside, e.y))
+                time.sleep(HOVER_S)
+        super().post(e)
 
     def write(self, text: str, interrupted=lambda: None) -> str | None:
         """Writes into the window in front and waits until its app has all of it. None, or why it was broken off."""

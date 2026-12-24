@@ -16,4 +16,5 @@ dist/
 .pytest_cache/
 *.sqlite
 clients/windows/native/uia/*.exe
+clients/windows/native/video/*.exe
 clients/windows/native/stockfish/

@@ -2,7 +2,7 @@
 
 Each turn the planner gets them as an element table (`#4 button "Kaydet"
 @612,388`) next to the screenshot and may write `press #4` or `type #7 "..."`
-instead of guessing pixels. freefall-uia.exe does the reading (managed UI
+instead of guessing pixels. kuzgun-uia.exe does the reading (managed UI
 Automation, one cached FindAll); this module keeps it running, maps its screen
 rects into the frame and checks an element is still there before a click.
 A window whose list takes longer than the short budget is not waited for: the
@@ -22,7 +22,7 @@ import winapps
 from freefall.act.mapping import Mapping
 from freefall.elements import ElementStore, parse_table
 
-EXE = "freefall-uia.exe"
+EXE = "kuzgun-uia.exe"
 READ_S = 0.4  # per turn; the model waits for it (a file dialog takes about 0.3)
 CHECK_S = 0.2  # per element line, just before its click
 OLD_S = 60  # a list older than this is not used in place of a new one
@@ -40,7 +40,7 @@ def _exe() -> str | None:
 
 
 class Reader:
-    """One freefall-uia.exe for this engine process, asked one line of a kind
+    """One kuzgun-uia.exe for this engine process, asked one line of a kind
     at a time. A request still running (a huge web page) is not waited for:
     the next one of its kind is skipped until its reply arrives."""
 
@@ -123,7 +123,7 @@ class Reader:
 
 
 reader = Reader()
-behind = 0  # the window the user came from: read while Freefall's own composer has the keyboard
+behind = 0  # the window the user came from: read while Kuzgun's own composer has the keyboard
 
 
 def warm() -> None:
@@ -142,11 +142,11 @@ def _clean(text) -> str:
 
 def front_is_ours() -> bool:
     hwnd = winapps.foreground()
-    return bool(hwnd) and winapps._exe(winapps._pid(hwnd)).lower() == "freefall.exe"
+    return bool(hwnd) and winapps._exe(winapps._pid(hwnd)).lower() == winapps.OURS
 
 
 def _front() -> int | None:
-    """The window to read: the app in front, not the desktop or Freefall."""
+    """The window to read: the app in front, not the desktop or Kuzgun."""
     if front_is_ours():
         return behind if behind and winapps.user32.IsWindowVisible(behind) else None
     hwnd = winapps.foreground()

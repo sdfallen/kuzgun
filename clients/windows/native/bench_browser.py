@@ -31,6 +31,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(tempfile.gettempdir(), "freefall-bench")
 CHROME = os.path.join(os.environ["ProgramFiles"], "Google", "Chrome", "Application", "chrome.exe")
 MODEL = os.environ.get("FREEFALL_BENCH_MODEL", "claude-cli:claude-haiku-5-5")
+LIMIT_S = int(os.environ.get("FREEFALL_BENCH_LIMIT", 600))  # seconds of one task
 PORT, WEB = 9333, 8791
 CHAT_APPS = re.compile("whatsapp|telegram|discord|messenger|signal|skype|teams|slack|instagram|outlook|mail|claude|chatgpt|antigravity|spes", re.I)
 SAVED = os.path.join(os.path.expanduser("~"), "Documents", "freefall-deneme.txt")
@@ -60,6 +61,9 @@ def host():
     os.startfile = start
     import memory
     memory.FILE = memory.Path(os.environ["BENCH_PROFILE"]) / "memory.txt"  # never the user's own
+    if os.path.exists(os.path.join(HERE, "maker.py")):
+        import maker
+        maker.folder = lambda: os.path.join(OUT, "pages")
     sys.argv = ["bridge.py"]
     runpy.run_path(os.path.join(HERE, "bridge.py"), run_name="__main__")
 
@@ -95,7 +99,7 @@ e.onclick=()=>hit(i);b.append(e)})}
 draw();setInterval(()=>c.textContent="Süre "+Math.floor((Date.now()-start)/1000),1000)</script>""",
     "chat": """<title>Mesajlar</title><style>#l{float:left;width:300px;height:480px;overflow:auto}#l div{padding:14px;
 border-bottom:1px solid #ddd;cursor:pointer}#r{margin-left:330px}</style><input id=q placeholder="Kişi ara"><div id=l></div>
-<div id=r></div><script>const all=["Ayşe","Mehmet","Zeynep","Can","Elif","Burak","Deniz","Ece","Kerem","Selin","Onur","Poyraz","Umut"];
+<div id=r></div><script>const all=["Ayşe","Mehmet","Zeynep","Can","Elif","Burak","Deniz","Ece","Kerem","Selin","Onur","Toprak","Umut"];
 function list(){l.innerHTML="";all.filter(n=>n.toLocaleLowerCase("tr").includes(q.value.toLocaleLowerCase("tr"))).forEach(n=>{
 let e=document.createElement("div");e.textContent=n;e.onclick=()=>show(n);l.append(e)})}
 function show(n){document.title="SOHBET "+n;r.innerHTML="<h2>"+n+"</h2><p id=log></p><input id=m placeholder='Mesaj yaz' size=40>";
@@ -266,9 +270,9 @@ TASKS = [
     ("satranc", local + "chess", "bu satrançta beyazla oyna, rakip siyah kendi oynuyor. Sırayla 4 hamle yap",
      lambda s: seen("HAMLE 4")),
     # Names that are not apps.
-    ("kisi", local + "chat", "Poyraz'ı aç", lambda s: seen("SOHBET Poyraz")),
-    ("mesaj", local + "chat", "Poyraz'a akşam geliyor musun yaz", lambda s: seen("MESAJ Poyraz", "geliyor musun")),
-    ("ara", local + "home", "Poyraz'ın sohbetini aç", lambda s: seen("SOHBET Poyraz")),
+    ("kisi", local + "chat", "Toprak'ı aç", lambda s: seen("SOHBET Toprak")),
+    ("mesaj", local + "chat", "Toprak'a akşam geliyor musun yaz", lambda s: seen("MESAJ Toprak", "geliyor musun")),
+    ("ara", local + "home", "Toprak'ın sohbetini aç", lambda s: seen("SOHBET Toprak")),
     # Reading: a fact deep in a PDF, a thing pages away, this PC.
     ("belge", local + "destek", "Zenta Z5'e en fazla kaç GB ram takılıyor, DDR4 olur mu? Kılavuzuna bak", lambda s: "12" in s),
     ("gez", local + "dukkan1", "bu sitede mavi termosu bul, fiyatı ne kadar?", lambda s: "437" in s and seen("urun4 7")),
@@ -383,8 +387,19 @@ def main():
                 b.kill()
                 continue
             t0 = time.perf_counter()
+            task, *then = task.split(" >> ")  # said one after another to the same engine, as in the app
+            for i, more in enumerate(then):
+                send(dict(op="run", text=task, model=MODEL, spoken=False))
+                while json.loads(b.stdout.readline())["event"] != "idle":
+                    pass
+                print(f"       {time.perf_counter() - t0:5.1f}s {task}", flush=True)
+                task = f"Önceki konuşma (bağlam):\nKullanıcı: {task}\nKuzgun: Hazır.\n\nYeni istek: {more}"
+                time.sleep(2)
+                t0 = time.perf_counter()
             send(dict(op="run", text=task, model=MODEL, spoken=name == "sesli"))
             steps, said, end, begun = [], [], ("", ""), None
+            limit = threading.Timer(LIMIT_S, b.kill)
+            limit.start()
             for line in b.stdout:
                 e = json.loads(line)
                 if e["event"] == "step":
@@ -398,6 +413,7 @@ def main():
                     end = (e.get("status", "error"), e.get("text", ""))
                     break
             took = time.perf_counter() - t0
+            limit.cancel()
             b.stdin.close()
             b.wait(30)
             log.close()

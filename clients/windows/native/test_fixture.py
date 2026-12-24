@@ -272,7 +272,7 @@ def test_folder_is_found_and_read(tmp_path, monkeypatch):
         z.writestr("word/document.xml", "<w:p><w:t>Toplantı notu</w:t></w:p>")
     for name in ("Jarvis config", "jarvis config'i", "Masaüstü/Jarvis config", str(box)):
         assert winapps.path_of(name) == str(box), name
-    assert winapps.path_of("Poyraz") is None
+    assert winapps.path_of("Toprak") is None
     text = reading.contents(str(box))
     for part in ("Sesli asistanı başlatır", "def dinle", "çağrı listesi", "Toplantı notu", "resim.png"):
         assert part in text, part

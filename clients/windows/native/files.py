@@ -237,7 +237,7 @@ def do(line: re.Match) -> tuple[str, str]:
     how, parts, target, packed, archive, into, alone, one, undo = line.groups()
     if undo:
         if not _did:
-            raise OSError("nothing was moved, copied or renamed since Freefall started")
+            raise OSError("nothing was moved, copied or renamed since Kuzgun started")
         back = 0
         for now, was in reversed(_did.pop()):
             with contextlib.suppress(OSError):

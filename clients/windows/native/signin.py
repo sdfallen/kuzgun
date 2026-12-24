@@ -1,7 +1,7 @@
 """Claude Code for a PC that does not have it yet: install it, sign in through the browser.
 
 Both are Claude Code's own commands, run without a window. The sign-in page is
-Claude's, in the user's browser; Freefall never sees the password or the token.
+Claude's, in the user's browser; Kuzgun never sees the password or the token.
 """
 import json
 import os

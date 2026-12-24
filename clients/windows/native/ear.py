@@ -22,7 +22,7 @@ START_S = 6  # a browser that has not come up by then is not going to
 FINISH_S = 2.5  # for the last words, after the sound has ended
 IDLE_S = 600
 PROFILE = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Freefall" / "ear"
-PAGE = """<!doctype html><meta charset=utf-8><title>Freefall</title><script>
+PAGE = """<!doctype html><meta charset=utf-8><title>Kuzgun</title><script>
 const key=location.search,post=o=>fetch('/heard'+key,{method:'POST',body:JSON.stringify(o)});
 const ctx=new AudioContext({sampleRate:16000});
 // The browser's own translator: one for each pair of languages. The first time it downloads the pair, for which

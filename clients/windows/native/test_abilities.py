@@ -1,8 +1,11 @@
 """Memory, puzzles and speech, without a screen, a model or a microphone."""
+import asyncio
+import datetime
 import os
 import random
 import threading
 import time
+import urllib.request
 
 import pytest
 
@@ -459,3 +462,540 @@ def test_a_videos_transcript_is_read_from_its_page():
     assert webpage._said(page) == [("00:00", "Merhaba arkadaşlar"), ("00:12", "Bugün konu"), ("01:05", "uzay"), ("01:02:03", "son söz")]
     assert webpage._said("Search transcript\n0:07\nhello there\n1:02\nbye\nx") == [("0:07".zfill(5), "hello there"), ("01:02", "bye")]
     assert webpage._said("no transcript 0:07 here") == []
+
+
+def test_reminders_are_understood_and_come_at_the_right_time():
+    import alarms
+    from freefall.commands import parse_line
+    now = datetime.datetime(2026, 12, 23, 14, 30)
+
+    def times(line):
+        asked = alarms.LINE.fullmatch(parse_line(line).args["text"])
+        return alarms.due(asked[2], asked[3], now), asked[4]
+    assert times('remind "Çayı kapat" in 10 minutes') == ([now + datetime.timedelta(minutes=10)], "Çayı kapat")
+    assert times('remind "Alarm" at 08:00') == ([datetime.datetime(2026, 12, 24, 8)], "Alarm")
+    assert times('remind "Alarm" at 15:00')[0] == [datetime.datetime(2026, 12, 23, 15)]
+    assert times('remind "Diş" at 2027-01-15 09:00') == ([datetime.datetime(2027, 1, 15, 9)], "Diş")
+    daily = times('remind "İlaç" daily 21:00')[0]
+    assert len(daily) == alarms.DAYS and daily[1] - daily[0] == datetime.timedelta(days=1)
+    for off in ("remind off", "remind list"):
+        assert alarms.LINE.fullmatch(parse_line(off).args["text"])
+    with pytest.raises(ValueError):
+        times('remind "x" at 2020-01-01 09:00')
+    assert "&quot;" in alarms._toast('a "b" <c>') and "<c>" not in alarms._toast("<c>")
+
+
+def test_a_search_for_a_shops_goods_goes_to_the_shop():
+    import webpage
+    assert webpage.shop("Trendyol kablosuz kulaklık en yüksek puanlı") == \
+        "https://www.trendyol.com/sr?q=kablosuz+kulakl%C4%B1k&pr=4.5&sst=MOST_RATED"
+    assert webpage.shop("trendyol'da en ucuz SSD fiyatları") == "https://www.trendyol.com/sr?q=SSD"
+    assert webpage.shop("hepsiburada mouse 1000 TL altı kablosuz mouse fiyatları") == "https://www.hepsiburada.com/ara?q=mouse+kablosuz+mouse"
+    assert webpage.shop("en iyi ssd amazon.com.tr") == "https://www.amazon.com.tr/s?k=ssd&s=review-rank"
+    assert webpage.shop("trendyol kablosuz kulaklık", "trendyolda kablosuz kulaklık bul") == "https://www.trendyol.com/sr?q=kablosuz+kulakl%C4%B1k"
+    for other in ("trendyol iade nasıl yapılır", "Trendyol", "amazon hisse fiyatı", "en iyi kulaklık 2026", "amazon ormanları yangın",
+                  "amazon nehri uzunluğu", "trendyol kurucusu kim", "hepsiburada ne zaman kuruldu", "amazon web services fiyat",
+                  "trendyol süper lig puan durumu", "amazon rainforest", "Amazon Prime Video dizileri"):
+        assert webpage.shop(other) is None, other
+
+
+def test_the_first_task_of_a_new_day_does_not_wait_for_the_parts_of_this_pc(tmp_path, monkeypatch):
+    import json
+    import pcinfo
+    monkeypatch.setattr(pcinfo, "_kept", lambda: str(tmp_path / "pc.json"))
+    monkeypatch.setattr(pcinfo, "_ask", lambda script: pytest.fail("Windows was asked"))
+    assert pcinfo.brief() == ""
+    (tmp_path / "pc.json").write_text(json.dumps({"pc": {"Model": "X1"}, "gpu": [{"Name": "Intel A"}, {"Name": "GeForce B"}]}), encoding="utf-8")
+    os.utime(tmp_path / "pc.json", (0, 0))
+    assert "X1" in pcinfo.brief() and "graphics GeForce B and Intel A" in pcinfo.brief()
+
+
+def _shown(url):
+    with urllib.request.urlopen(url, timeout=5) as r:
+        return r.read().decode()
+
+
+def test_a_page_is_shown_while_it_is_written_kept_and_changed(tmp_path, monkeypatch):
+    import maker
+    monkeypatch.setattr(maker, "folder", lambda: str(tmp_path))
+    monkeypatch.setattr(maker, "TRIAL_S", 0)
+    monkeypatch.setattr(maker, "_last", None)
+    monkeypatch.setattr(maker, "PORT", 0)
+    opened, asks = [], []
+
+    class Model:
+        def __init__(self, *replies):
+            self.replies = list(replies)
+
+        async def stream(self, messages, max_tokens=0):
+            asks.append(messages[1].content)
+            for piece in self.replies.pop(0):
+                yield piece
+
+    from freefall.commands import parse_line
+    line = parse_line('make "Sayaç: ondan geriye sayan bir sayaç"')
+    made = maker.LINE.fullmatch(line.args["text"])
+    model = Model(["Tabii!\n```html\n<!DOC", "TYPE html><title>Sayaç</title>\n<p id=a>10</p>\n", "<p>b</p>\n</html>\n```"])
+    done, title = asyncio.run(maker.run(made, "sayaç yap", model, lambda n: None, opened.append))
+    assert title == "Sayaç" and "sayac.html" in done
+    kept = (tmp_path / "sayac.html").read_text(encoding="utf-8")
+    assert kept.startswith("<!DOCTYPE html>") and kept.rstrip().endswith("</html>") and "Tabii" not in kept
+    assert _shown(opened[0] + "?raw") == kept
+    assert "EventSource" in _shown(opened[0]) and "EventSource" not in kept
+    # A sentence later: only the piece that changes is written.
+    change = maker.LINE.fullmatch(parse_line('change page "beşten başlasın"').args["text"])
+    asyncio.run(maker.run(change, "beşten başlasın", Model(["<<<<\n<p id=a>10</p>\n====\n<p id=a>5</p>\n>>>>"]), lambda n: None, opened.append))
+    assert "<p id=a>5</p>" in (tmp_path / "sayac.html").read_text(encoding="utf-8") and kept[:40] in asks[-1]
+    # What it breaks at the first try is mended before the user is told.
+    monkeypatch.setattr(maker, "TRIAL_S", .5)
+    broken = Model(["<<<<\n<p>b</p>\n====\n<script>x()</script>\n>>>>"], ["<<<<\n<script>x()</script>\n====\n<p>b</p>\n>>>>"])
+
+    def report(url):
+        urllib.request.urlopen(opened[0].replace("/sayac", "/broken?sayac"), b"x is not defined (line 3)", timeout=5).close()
+    asyncio.run(maker.run(change, "x", broken, lambda n: None, report))
+    assert "x()" not in (tmp_path / "sayac.html").read_text(encoding="utf-8") and "x is not defined" in asks[-1]
+
+
+def test_a_changed_piece_must_fit_once():
+    import maker
+    page = "<html>\n  <b>1</b>\n  <i>1</i>\n</html>\n"
+    assert maker.changed(page, "<<<<\n<b>1</b>\n====\n<b>2</b>\n>>>>") == page.replace("<b>1", "<b>2")
+    assert maker.changed(page, "<<<<\n<b>1</b>\n<i>1</i>\n====\n<u>3</u>\n>>>>") == "<html>\n<u>3</u>\n</html>\n"
+    assert maker.changed(page, "<<<<\n1\n====\n2\n>>>>") is None  # found twice
+    assert maker.changed(page, "<!DOCTYPE html><html>yeni</html>") == "<!DOCTYPE html><html>yeni</html>\n"
+
+
+def test_a_photo_is_changed_beside_itself(tmp_path, monkeypatch):
+    from PIL import Image
+
+    import files
+    import photo
+    import video
+    from freefall.commands import parse_line
+    monkeypatch.setattr(files, "_did", [])
+    ben = tmp_path / "ben.jpg"
+    Image.new("RGB", (400, 300), (120, 140, 160)).save(ben)
+    was = ben.read_bytes()
+
+    def edit(wishes, *others):
+        line = parse_line(f'edit "{ben}"' + "".join(f' "{o}"' for o in others) + f": {wishes}")
+        return video.do(video.LINE.fullmatch(line.args["text"]))
+    done, _, made = edit('crop 9:16, resize 180, cinematic, text "Tokyo 2026" top yellow')
+    with Image.open(made) as p:
+        assert p.size[0] == 180 and 316 <= p.size[1] <= 322 and max(p.getpixel((90, 40))) > 0
+    assert ben.read_bytes() == was and "Not understood" not in done
+    for look in photo.LOOKS:
+        assert os.path.getsize(edit(look)[2]) > 500, look
+    _, _, second = edit("flip")
+    assert second != made
+    # The remover's answer stands in for PowerPoint.
+    clear = Image.new("RGBA", (400, 300))
+    clear.paste((200, 0, 0, 255), (100, 100, 300, 300))
+    monkeypatch.setattr(photo, "_subject", lambda picture: clear.copy())
+    with Image.open(edit("no background")[2]) as p:
+        assert p.mode == "RGBA" and p.getpixel((5, 5))[3] == 0
+    with Image.open(edit("background navy")[2]) as p:
+        assert p.getpixel((5, 5))[2] > 90 > p.getpixel((5, 5))[0]
+    done, _, made = edit("collage, uçan halı", ben, second)
+    assert "uçan halı" in done
+    files.do(files.LINE.fullmatch("files undo"))
+    assert not os.path.exists(made) and ben.exists()
+
+
+def test_a_video_line_becomes_the_right_pieces(tmp_path, monkeypatch):
+    import files
+    import video
+    monkeypatch.setattr(files, "_did", [])
+    plans = []
+
+    def ask(plan, tell=None):
+        plans.append(plan)
+        if plan["op"] == "look":
+            return {"seconds": 100.0, "w": 1280, "h": 720, "sound": True}
+        open(plan["out"], "wb").write(b"x")
+        return {"ok": True}
+    monkeypatch.setattr(video, "_ask", ask)
+    film = tmp_path / "film.mp4"
+    film.write_bytes(b"film")
+
+    def spans(wishes):
+        plans.clear()
+        made, unread = video.edit([str(film)], wishes)
+        assert not unread, unread
+        return [[(round(c["from"], 2), round(c["to"], 2)) for c in p["clips"]] for p in plans if p["op"] == "render"], made
+    assert spans("keep 0:10-0:25 1:00-end")[0] == [[(10, 25), (60, 100)]]
+    assert spans("remove 0:30-0:40, vertical")[0] == [[(0, 30), (40, 100)]]
+    assert (plans[-1]["w"], plans[-1]["h"], plans[-1]["fill"]) == (720, 1280, True)
+    pieces, made = spans("remove 0:10-0:20, split 3")
+    assert pieces == [[(0, 10), (20, 40)], [(40, 70)], [(70, 100)]] and len(set(made)) == 3
+    spans('mute, title "Tatil\\n2026"')
+    assert plans[-1]["volume"] == 0 and plans[-1]["shown"] == 4
+    monkeypatch.setattr(video, "pauses", lambda sound: [(5.0, 7.0)])
+    assert spans("no silence")[0] == [[(0, 5), (7, 100)]]
+    with pytest.raises(OSError):
+        video.edit([str(film)], "daha havalı")
+    with pytest.raises(OSError):
+        video.edit([str(film)], "keep 2:00-3:00")
+    assert film.read_bytes() == b"film"
+
+
+def test_pauses_are_found_by_loudness(tmp_path):
+    import array
+    import math
+    import wave
+
+    import video
+    path = tmp_path / "s.wav"
+    tone = [int(9000 * math.sin(i / 5)) for i in range(16000)]
+    noise = [(-1) ** i * 60 for i in range(16000)]
+    with wave.open(str(path), "wb") as f:
+        f.setparams((1, 2, 16000, 0, "NONE", ""))
+        f.writeframes(array.array("h", tone + noise + tone + noise[:4800] + tone).tobytes())
+    assert [(round(a, 1), round(b, 1)) for a, b in video.pauses(str(path))] == [(1.1, 1.9)]  # the short one is a breath
+
+
+def test_a_cut_address_is_written_whole(monkeypatch):
+    import webpage
+    long = "https://www.trendyol.com/barbanti/soundwear-e6-s-dots-kablosuz-kulak-ici-bluetooth-5-0-kulaklik-p-123?m=1"
+    twin = long.replace("p-123", "p-777")
+    monkeypatch.setattr(webpage, "_known", [])
+    listed = webpage._links("https://www.trendyol.com/sr", [["Barbanti", long], ["Barbanti 2", twin], ["Kısa", "https://a.com/b"]], set())
+    shown = "https://" + listed[0].split("(")[1].rstrip(")")
+    assert shown != long and len(webpage.address(1)) == len(long)
+    assert webpage.whole(f"Ad\\t{shown}\\nB\\t{shown}\\nC\\thttps://a.com/b ve/veya 3/4".replace("\\t", "\t").replace("\\n", "\n")) \
+        == f"Ad\t{long}\nB\t{twin}\nC\thttps://a.com/b ve/veya 3/4"
+    cells = webpage.in_cells(f"Ad\tLink\nX\t{long}\nBak: {long}", True)
+    assert cells.startswith('Ad\tLink\nX\t=KÖPRÜ("' + long + '"') and cells.endswith('"Aç")\nBak: ' + long)
+
+
+def test_only_a_wish_to_make_something_wakes_its_writer():
+    from winapps import fold
+
+    from bridge import MAKES
+    for text in ("bana neon bir uzay oyunu yap, gemi meteorları vursun", "Bir pomodoro sayacı hazırlar mısın", "make me a snake game",
+                 "güneş sistemi simülasyonu yap", "kahve dükkanım için web sitesi tasarla"):
+        assert MAKES.search(fold(text)), text
+    for text in ("Toprak'a akşam geliyor musun yaz", "toplantı saatini not defterine yaz", "bu oyunu kapat", "bu sayfadaki numaraları yaz",
+                 "chrome uygulamasını aç", "Trendyol'da kulaklık bul, excel tablosu yap"):
+        assert not MAKES.search(fold(text)), text
+
+
+def test_a_page_that_tells_its_text_late_is_asked_again(monkeypatch):
+    import webpage
+    answers = [{}, {}, {"url": "http://a.com/x", "title": "X", "text": "Toplantı 15.30'da", "links": []}]
+    monkeypatch.setattr(webpage, "browser", lambda: 1)
+    monkeypatch.setattr(webpage, "snapshot", lambda hwnd, timeout_s=4: answers.pop(0) if len(answers) > 1 else answers[0])
+    assert "15.30" in webpage.read(None, set(), lambda: False)
+    answers[:] = [{}]
+    monkeypatch.setattr(webpage, "TREE_S", .2)
+    with pytest.raises(OSError):
+        webpage.read(None, set(), lambda: False)
+
+
+def test_a_page_goes_on_while_the_user_speaks_and_ends_when_stopped(tmp_path, monkeypatch):
+    import maker
+    monkeypatch.setattr(maker, "folder", lambda: str(tmp_path))
+    monkeypatch.setattr(maker, "TRIAL_S", 0)
+    monkeypatch.setattr(maker, "PORT", 0)
+    monkeypatch.setattr(maker, "_last", None)
+    monkeypatch.setattr(maker, "_making", None)
+
+    class Slow:
+        async def stream(self, messages, max_tokens=0):
+            change = messages[1].content.startswith("CHANGE")
+            for piece in ["<<<<\n<p>1</p>\n====\n<p>2</p>\n>>>>"] if change else ["<!DOCTYPE html><html>\n", "<p>1</p>\n", "</html>"]:
+                yield piece
+                await asyncio.sleep(.05)
+
+    async def talk(spoken_to):
+        make, change = (maker.LINE.fullmatch(t) for t in ("make page Oyun: x", "change page daha hızlı"))
+        work = asyncio.ensure_future(maker.run(make, "x", Slow(), lambda n: None, lambda url: None, lambda: spoken_to))
+        await asyncio.sleep(.06)
+        work.cancel()
+        await asyncio.wait({work})
+        if spoken_to:
+            await maker.run(change, "daha hızlı", Slow(), lambda n: None, lambda url: None)
+        else:
+            await asyncio.wait({maker._making})
+    asyncio.run(talk(True))
+    assert "<p>2</p>" in (tmp_path / "oyun.html").read_text(encoding="utf-8")
+    monkeypatch.setattr(maker, "_making", None)
+    asyncio.run(talk(False))
+    assert len(list(tmp_path.iterdir())) == 1  # stopped: nothing half written is kept
+
+
+def test_a_wait_tells_whether_anything_changed():
+    from types import SimpleNamespace
+
+    from bridge import until_change
+
+    class Ring:
+        seq = 5
+
+        def __init__(self, frames):
+            self.frames = frames
+
+        async def wait_for(self, fits, timeout, poll=None):
+            return next((f for f in self.frames if fits(f)), None)
+    frame = lambda seq, changed: SimpleNamespace(seq=seq, changed=changed)  # noqa: E731
+    assert asyncio.run(until_change(Ring([frame(4, True), frame(5, True)]), 4, .1)) is True
+    assert asyncio.run(until_change(Ring([frame(4, True), frame(5, False)]), 4, .1)) is False
+
+
+def test_a_video_broken_off_leaves_no_half_file(tmp_path, monkeypatch):
+    import threading
+
+    import video
+    if not video.EXE.exists():
+        pytest.skip("the video helper is not built")
+    from PIL import Image
+    for n in range(3):
+        Image.new("RGB", (1280, 720), (90 * n, 60, 120)).save(tmp_path / f"{n}.jpg")
+    line = video.LINE.fullmatch("edit " + " | ".join(str(tmp_path / f"{n}.jpg") for n in range(3)) + " > video, 20 seconds each")
+    begun = threading.Event()
+    ended = []
+
+    def work():
+        try:
+            ended.append(video.do(line, lambda p: begun.set()))
+        except OSError as exc:
+            ended.append(exc)
+    thread = threading.Thread(target=work)
+    thread.start()
+    begun.wait(20)
+    video.stop()
+    thread.join(20)
+    assert isinstance(ended[0], OSError) and not list(tmp_path.glob("*.mp4"))
+
+
+def test_the_long_rules_go_only_with_what_they_are_about():
+    from winapps import fold
+
+    from bridge import EDITING, MADE, MAKES, MAKING, OWN_LINES, PICTURES, planner_prompt
+    system = planner_prompt()
+    assert OWN_LINES in system and EDITING not in system and MAKING not in system
+    for text in ("son fotoğrafımı sinema gibi yap", "bu videonun sessiz yerlerini kes", "masaüstündeki ben.jpg'nin arka planını sil",
+                 "üç resimden kolaj yap"):
+        assert PICTURES.search(fold(text)), text
+    for text in ("bana uzay oyunu yap", "kahve dükkanım için web sitesi tasarla", "pomodoro sayacı lazım", "doğum günü davetiyesi istiyorum",
+                 "bana doğum günü için neşeli bir şey hazırla, üzerinde Ayşe yazsın"):
+        assert MAKES.search(fold(text)) or MADE.search(fold(text)), text
+    for text in ("bu sayfadaki toplantı saatini not defterine yaz", "Hesap Makinesi'nde 48 çarpı 25'i hesapla", "Toprak'ı aç",
+                 "en ucuz 5 kulaklığı bul, excel tablosu yap", "sesi 40 yap", "kahve hakkında sunum hazırla", "masaüstünde Tatil klasörü oluştur"):
+        assert not (PICTURES.search(fold(text)) or MAKES.search(fold(text)) or MADE.search(fold(text))), text
+
+
+def test_the_next_look_is_from_after_a_dialog_has_closed():
+    from types import SimpleNamespace
+
+    from bridge import shown_since
+
+    async def look():
+        old, ring = SimpleNamespace(t=1.0, meta={}), SimpleNamespace()
+        ring.newest = lambda: old
+        wait = asyncio.ensure_future(shown_since(ring, 2.0, 5))
+        await asyncio.sleep(.05)
+        assert not wait.done()  # the picture is from before
+        old.meta["verified_t"] = 2.1  # looked at again: the screen is still the same
+        await asyncio.wait_for(wait, 1)
+    asyncio.run(look())
+
+
+def test_a_search_on_the_site_in_front_is_known_from_the_sentence():
+    import winapps
+    from bridge import FINDS, ON_SITE
+
+    def seeks(text):
+        said = winapps.fold(text)
+        return bool(ON_SITE.search(said) and FINDS.search(said))
+    for text in ("bu sitede mavi termosu bul, fiyatı ne kadar?", "şu mağazada en ucuz termos hangisi", "bu sitede kablosuz kulaklık var mı",
+                 "sitenin içinde iletişim numarasını bul", "find the return policy on this site"):
+        assert seeks(text), text
+    for text in ("bu siteyi kapat", "bu siteyi Türkçeye çevir", "Trendyol'da en ucuz kulaklığı bul", "bu sitede aşağı kaydır", "bana bir mağaza sitesi yap"):
+        assert not seeks(text), text
+
+
+def test_a_press_where_the_pill_lies_goes_to_the_window_under_it(monkeypatch):
+    import tkinter
+
+    import winapps
+    root = tkinter.Tk()
+    try:
+        root.overrideredirect(True)
+        root.attributes("-topmost", True)
+        root.geometry("80x40+4+300")
+        root.update()
+        at = winapps.user32.WindowFromPoint(winapps.wintypes.POINT(40, 320))
+
+        def open_():
+            root.update()
+            return bool(winapps.user32.GetWindowLongW(at, winapps.GWL_EXSTYLE) & winapps.WS_EX_TRANSPARENT)
+        winapps.let_through(40, 320)
+        assert not open_()  # another program's window stays as it is
+        monkeypatch.setattr(winapps, "_exe", lambda pid: winapps.OURS)
+        winapps.let_through(40, 320)
+        assert open_()
+        end = time.monotonic() + 3
+        while open_() and time.monotonic() < end:
+            time.sleep(.02)
+        assert not open_()  # and it can be pressed by the user again
+    finally:
+        root.destroy()
+
+
+def test_the_mouse_waits_until_chrome_has_done_with_the_finger(monkeypatch):
+    import keys
+    import winapps
+    from freefall.act.events import OSEvent
+    slept, sent, typist = [], [], keys.Typist()
+    monkeypatch.setattr(keys.WindowsBackend, "post", lambda self, e: sent.append(e.kind))
+    monkeypatch.setattr(keys.time, "sleep", slept.append)
+    monkeypatch.setattr(winapps, "let_through", lambda x, y: False)
+    monkeypatch.setattr(keys.interrupt_win, "tapped_at", time.monotonic())
+    monkeypatch.setattr(winapps, "_class", lambda hwnd: "Notepad")
+    typist.post(OSEvent("mouse_down", 5, 5))
+    assert not slept
+    monkeypatch.setattr(winapps, "_class", lambda hwnd: "Chrome_WidgetWin_1")
+    typist.post(OSEvent("mouse_down", 5, 5))
+    assert len(slept) == 1 and .4 < slept[0] <= keys.TOUCHED_S and sent == ["mouse_down"] * 2
+    monkeypatch.setattr(keys.interrupt_win, "tapped_at", time.monotonic() - 1)
+    typist.post(OSEvent("mouse_down", 5, 5))
+    assert len(slept) == 1
+
+
+def _page(*blocks, ground="#ffffff"):
+    """A screenshot with something busy in these places."""
+    import io
+
+    from PIL import Image, ImageDraw
+    shot = Image.new("RGB", (1280, 720), ground)
+    d = ImageDraw.Draw(shot)
+    for x, y, w, h in blocks:
+        for k in range(0, h, 12):
+            d.text((x, y + k), "soru metni " * (w // 60), fill="#202020")
+    out = io.BytesIO()
+    shot.save(out, "JPEG", quality=80)
+    return out.getvalue()
+
+
+def test_lesson_lines_reach_the_board():
+    from freefall.commands import parse_line
+    for line in ("board x -4 4 y -2 2", "board blank x 0 4 y 0 3", 'plot sin(x) "y = sin x" blue', 'explain "Sinüs karşı bölü hipotenüs." red'):
+        cmd = parse_line(line)
+        assert (cmd.verb, cmd.args["lesson"]) == ("text", line)
+    assert parse_line('type "explain this"').verb == "type" and parse_line("Explain the plot to me") is None
+
+
+def test_formulas_as_people_write_them():
+    import math
+
+    from board import formula, number
+    assert formula("2x^2 - 3(x+1)")(2) == -1 and formula("|x|")(-3) == 3 and formula("x²")(3) == 9
+    assert abs(formula("sin(30deg)")(0) - .5) < 1e-9 and abs(number("3pi/2") - 4.712389) < 1e-5 and abs(number("sqrt(3)/2") - .8660254) < 1e-6
+    assert formula("1/x")(0) is None and formula("sqrt(x)")(-1) is None and formula("tan(x)")(math.pi / 4)
+    for bad in ("__import__('os')", "x.real", "print(1)", "sin(", "y+1"):
+        with pytest.raises(ValueError):
+            formula(bad)
+
+
+def test_a_lesson_goes_where_the_screen_is_empty():
+    import board
+    size = (1280, 720)
+    words = (40, 90, 420, 560)
+    b, out = board.do("board blank x 0 4 y 0 3", None, _page(words), size, [(470, 10, 340, 40)])
+    sheet = out[0][1]
+    assert out[0][0] == "sheet" and sheet["calm"] and sheet["ground"] == "#ffffff" and sheet["x"] >= 425 and sheet["y"] >= 50
+    # A right triangle keeps its shape, inside its place; its angle is a little square, and the label finds a free place.
+    (_, tri), = board.do("plot triangle 0 0 4 0 4 3", b, b"", size)[1]
+    p = tri["lines"][0]["pts"]
+    assert p[0] == p[-1] and abs((p[1][0] - p[0][0]) / 4 - (p[1][1] - p[2][1]) / 3) < .2
+    x, y, w, h = b.figure
+    assert all(x <= a <= x + w and y <= c <= y + h for a, c in p)
+    (_, right), = board.do('plot angle 0 0 4 0 4 3 "90°"', b, b"", size)[1]
+    assert len(right["lines"][0]["pts"]) == 3 and not right["notes"]
+    first = board.do('plot line 4 0 4 3 "h = ?" green', b, b"", size)[1][0][1]["notes"][0]
+    again = board.do('plot line 4 3 4 0 "3 cm" red', b, b"", size)[1][0][1]["notes"][0]
+    assert first["of"] == again["of"]  # the new name of the same side takes the place of the old one
+    # Sentences need no board; a second one goes under the first in the same place.
+    b, out = board.do('explain "Birinci adım." red', None, _page(words), size)
+    assert [v for v, _ in out] == ["sheet", "explain"] and out[1][1] == dict(text="Birinci adım.", color="red")
+    assert [v for v, _ in board.do('explain "İkinci adım."', b, _page(words), size)[1]] == ["explain"]
+    # No room anywhere: a sheet of its own, away from what is marked.
+    mark = (800, 100, 300, 200)
+    full = board.do("board x -2 2 y -1 4", None, _page((0, 0, 1280, 720)), size, [mark])[1][0][1]
+    assert not full["calm"] and not (full["x"] < 1100 and 800 < full["x"] + full["w"] and full["y"] < 300 and 100 < full["y"] + full["h"])
+    with pytest.raises(ValueError):
+        board.do("plot sin(x)", None, _page(), size)
+
+
+def test_a_curve_is_cut_where_the_board_ends_and_where_it_jumps():
+    import board
+    b, out = board.do("board x -pi 2*pi y -1.5 1.5", None, _page(), (1280, 720))
+    assert {"π", "π/2", "-π/2"} <= {n["text"] for n in out[1][1]["notes"]}
+    x, y, w, h = b.figure
+    tangent = board.do("plot tan(x)", b, b"", (1280, 720))[1][0][1]["lines"]
+    assert len(tangent) == 4 and all(y <= p[1] <= y + h for run in tangent for p in run["pts"])
+    assert len(board.do('plot y = sin x "sinüs"'.replace("sin x", "sin(x)"), b, b"", (1280, 720))[1][0][1]["lines"]) == 1
+
+
+def test_only_hard_things_go_to_the_strong_model(monkeypatch):
+    import strong
+    from winapps import fold
+    monkeypatch.setattr(strong, "_until", 0.0)
+    for text in ("bu soruyu çözemedim bunda bana yardım eder misin", "şu soruyu çizerek anlat", "bana türevi öğret", "fotosentezi anlat",
+                 "Paint'te bir kedi çiz", "bana bir ev çizer misin", "bu denklemi çöz", "bu sorunun çözümünü göster", "hatamı anlamadım bu soruda", "explain the unit circle"):
+        assert strong.wanted(fold(text)), text
+    for text in ("Chrome'u aç", "bu sayfayı anlat", "bu resimde anahtar nerede", "sesi 40 yap", "bu makaleyi açıkla", "anneme akşam geliyorum yaz",
+                 "şemsiyeyi bul çizerek göster", "çizgi film aç", "peki yarın hava nasıl", "ekran çözünürlüğünü söyle", "yazıcı sorununu çöz", "bu hatayı çözer misin", "bu sudokuyu çöz", "zip dosyasını çöz", "bu cümlenin altını çiz"):
+        assert not strong.wanted(fold(text)), text
+    # What is said next about the lesson or the picture, for a while; the rest is the daily model's again.
+    monkeypatch.setattr(strong, "_until", time.monotonic() + 60)
+    assert strong.wanted(fold("peki neden üçüncü bölgede")) and strong.wanted(fold("şapkası mavi olsun"), paint=True)
+    assert not strong.wanted(fold("Spotify'ı aç")) and not strong.wanted(fold("masaüstüne kaydet"), paint=True)
+    daily = type("P", (), dict(name="claude-cli:claude-haiku-5-5"))
+    assert strong.name(daily) == strong.MODEL
+    monkeypatch.setattr(strong, "leave", lambda: None)
+    monkeypatch.setattr(strong, "_out", 0.0)
+    strong.failed()
+    assert strong.name(daily) == daily.name  # it did not answer: the daily one for a while
+    assert strong.name(type("P", (), dict(name="chatgpt:gpt-6.1-terra"))) == "chatgpt:gpt-6.1-terra"
+
+
+def test_a_colour_is_taken_from_the_palette_and_not_from_the_title_bar(monkeypatch):
+    import mss
+    import pen
+    from PIL import Image, ImageDraw
+    wide, high = 1366, 140
+    window = Image.new("RGB", (wide, high), "#f5f6f7")
+    d = ImageDraw.Draw(window)
+    d.rectangle((0, 0, wide, 30), fill="white")  # the title bar, with the button that closes the window at its end
+    d.rectangle((1330, 8, 1345, 22), fill="black")
+    d.rectangle((700, 60, 730, 90), fill=pen.COLOURS["red"])  # the colour in use
+    twenty = list(pen.COLOURS)[:20]
+    at = {name: (800 + n % 10 * 22, 58 + n // 10 * 22) for n, name in enumerate(twenty)}
+    for name, (x, y) in at.items():
+        d.rectangle((x, y, x + 17, y + 17), fill=pen.COLOURS[name])
+
+    class Screen:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def grab(self, box):
+            return type("Shot", (), dict(raw=window.convert("RGBA").tobytes("raw", "BGRA"), width=wide, height=high))
+    monkeypatch.setattr(mss, "MSS", Screen)
+    for name, (x, y) in at.items():
+        px, py = pen.swatch(pen.COLOURS[name], (0, 0, wide, high))
+        assert x <= px <= x + 17 and y <= py <= y + 17, name
+    d.rectangle((790, 50, 1030, 110), fill="#f5f6f7")  # a narrow window folds the palette away
+    assert pen.swatch(pen.COLOURS["white"], (0, 0, wide, high)) is None
+
+
+def test_a_canvas_up_to_the_edge_of_the_screen():
+    import pen
+    from freefall.act.mapping import Mapping
+    m = Mapping(origin_x=0, origin_y=0, width_pt=1366, height_pt=768, shot_w=1280, shot_h=720)
+    assert pen.shown((5, 144, 1366, 702), m) == (4, 135, 1279, 657)
+    assert pen.shown((-200, 144, 1500, 900), m) == (0, 135, 1279, 719)  # a window partly beside the screen

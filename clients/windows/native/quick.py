@@ -30,7 +30,7 @@ WM_CLOSE, WM_APPCOMMAND, APP_PLAY, APP_PAUSE = 0x10, 0x319, 46, 47
 SW_MAXIMIZE, SW_MINIMIZE = 3, 6
 
 # "açar mısın" -> "ac": folded text, so ı/i, ü/u, ş/s and ç/c are one letter.
-POLITE = re.compile(r"^(?:(?:freefall|lutfen|hadi|simdi) )+|(?: (?:lutfen|hemen|simdi))+$")
+POLITE = re.compile(r"^(?:(?:kuzgun|freefall|lutfen|hadi|simdi) )+|(?: (?:lutfen|hemen|simdi))+$")
 ASK = (("acar misin", "ac"), ("kapatir misin", "kapat"), ("kisar misin", "kis"), ("yukseltir misin", "yukselt"),
        ("durdurur musun", "durdur"), ("gosterir misin", "goster"), ("yeniler misin", "yenile"),
        ("alir misin", "al"), ("yapar misin", "yap"))

@@ -90,7 +90,7 @@ class Captions:
 
 
 def _speakers(over):
-    exe = Path(__file__).resolve().parent / "freefall-uia.exe"
+    exe = Path(__file__).resolve().parent / "kuzgun-uia.exe"
     if not exe.exists():
         exe = exe.parent / "uia" / exe.name
     helper = subprocess.Popen([str(exe), "sound"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,

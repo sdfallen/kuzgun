@@ -126,13 +126,35 @@ def _brief(path: str, limit: int) -> str | None:
     return head + more[:limit - len(head)] if more else text[:limit]
 
 
+def _walk(top: str):
+    """os.walk that also hands over each file's time and size, which Windows lists with the names."""
+    waiting = [top]
+    while waiting:
+        base, dirs, files = waiting.pop(), [], {}
+        try:
+            with os.scandir(base) as found:
+                for entry in found:
+                    with contextlib.suppress(OSError):
+                        if entry.is_dir():
+                            if not entry.is_junction():
+                                dirs.append(entry.name)
+                        else:
+                            about = entry.stat(follow_symlinks=False)
+                            files[entry.name] = about.st_mtime, about.st_size
+        except OSError:
+            continue
+        yield base, dirs, files
+        waiting += [os.path.join(base, d) for d in reversed(dirs)]
+
+
 def folder(path: str) -> str:
     import winapps
     # Of Documents, Downloads... the names tell enough: what lies there has nothing in common.
     big = os.path.normcase(os.path.normpath(path)) in {os.path.normcase(os.path.normpath(winapps.known_folder(n)))
                                                        for n in ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos")}
-    end, seen, files, lines = time.monotonic() + (WALK_S / 2 if big else WALK_S), 0, [], []
-    for base, dirs, names in os.walk(path):
+    end, seen, files, lines, known = time.monotonic() + (WALK_S / 2 if big else WALK_S), 0, [], [], []
+    for base, dirs, about in _walk(path):
+        names = list(about)
         rel = os.path.relpath(base, path)
         depth = 0 if rel == "." else rel.count(os.sep) + 1
         closed = [d for d in dirs if d.startswith((".", "$")) or d.lower() in SKIP]
@@ -145,13 +167,10 @@ def folder(path: str) -> str:
             lines.append(f"{'.' if depth == 0 else rel}/ ({len(names)} files): {shown}{extra}"[:1800])
         files += [(not FIRST.match(n) and bool(DATA.search(n)), depth, not FIRST.match(n), n.lower(),
                    os.path.join(base, n)) for n in names]
+        known += [(*about[n], n if depth == 0 else os.path.join(rel, n)) for n in names]
         if seen > WALK_FILES or time.monotonic() > end:
             lines.append("(a large folder: only the first part was listed)")
             break
-    known = []
-    for _, _, _, _, file in files:
-        with contextlib.suppress(OSError):
-            known.append((os.path.getmtime(file), os.path.getsize(file), os.path.relpath(file, path)))
     if len(known) > 5:
         lines.insert(0, "Newest files: " + "; ".join(
             f"{name} ({time.strftime('%d.%m.%Y %H:%M', time.localtime(at))})" for at, _, name in sorted(known, reverse=True)[:5]))

@@ -1,4 +1,4 @@
-// freefall-uia.exe: reads the clickable controls of one window through UI
+// kuzgun-uia.exe: reads the clickable controls of one window through UI
 // Automation for the engine (uia.py). One request per stdin line, one JSON
 // line back, until stdin closes. Rects are physical screen pixels. A list can
 // take seconds (Paint's ribbon), so it is read beside the other requests.

@@ -1,0 +1,86 @@
+"""The stronger model, for what the daily one does clearly worse: solving and teaching a question on the screen
+(bridge.py), drawing a picture in Paint, writing a page or a game (maker.py). The daily one stays at the head of everything else.
+
+Its process starts while the user is still typing such a request, stays for what is said about it next, and goes.
+"""
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+
+MODEL = "claude-cli:claude-sonnet-5-6"
+KEPT_S = 300  # what follows about the same thing mostly comes within this time
+OUT_S = 1800  # not asked again for so long after it failed (its limit is used up, the plan does not have it)
+# A question to be solved or a matter to be understood. Not: what a page, a file or a message says, which is only read.
+TEACHES = re.compile(r"^(?!.*\b(sorun(?!un\b)|hata|ariza|yazici|internet|wifi|baglanti|sudoku|bulmaca|captcha|zip|rar|arsiv|sifre|sikistir))"
+                     r".*\bcoz(?!unurlu)|\b(anlamadim|anlamiyorum|anlayamad\w*|ispat\w*|kanitla\w*|denklem\w*|integral\w*|turev\w*|trigonometri\w*|"
+                     r"geometri\w*|solve|prove)\b|"
+                     r"^(?!.*\b(sayfa|site|haber|makale|yazi|video|klasor|dosya|belge|mail|mesaj|sohbet|program|uygulama|ayar|excel|word|powerpoint|chrome|windows|paint|page|article|file|folder)\w*)"
+                     r".*\b(anlat|acikla|ogret|konu anlatimi|explain|teach)", re.S)
+DRAWS = re.compile(r"^(?!.*\b(alt|ust)in[ia] ciz).*\b(ciz(?!erek|elge|gi)\w*|(resmini|resim) yap\w*|draw)\b", re.S)
+# About the picture that was just drawn, and nothing the daily model does at once.
+CLOSES = re.compile(r"\b(kapat|kaydet|geri al|ac\b|close|save|undo)")
+GOES_ON = re.compile(r"^\W*(peki|neden|niye|nasil|nereden|ama|yani|hayir|anla|tekrar|bir daha|yine|baska|diger|sonraki|simdi|o zaman|bi de|bide|ya |emin|"
+                     r"bu (adim|kisim|son)|son adim|why|how|what about|again|next)")
+
+_model = _leaving = None
+_until = _out = 0.0
+
+
+def name(like) -> str:
+    """The strong model beside this one; the same one when there is none or it has just failed."""
+    return MODEL if like.name.startswith("claude-cli:") and time.monotonic() >= _out else like.name
+
+
+def wanted(said: str, paint: bool = False) -> bool:
+    """`said`: the request, folded. `paint`: Paint is in front. Also what goes on about what was just taught or drawn."""
+    if TEACHES.search(said) or DRAWS.search(said):
+        return True
+    return time.monotonic() < _until and bool(GOES_ON.search(said) or paint and not CLOSES.search(said))
+
+
+async def planner(like, prompt: str):
+    """The strong model as the planner of one task, or `like` itself."""
+    global _model
+    if name(like) == like.name:
+        return like
+    if _model is None:
+        from freefall.providers import get_provider
+        _model = get_provider(MODEL, None)
+        _model.effort, _model.workdir = like.effort, like.workdir
+    if not _model.remembers:
+        await _model.warm(prompt)
+    _stay()
+    return _model
+
+
+async def taught(prompt: str) -> None:
+    """It has just answered: a question about it goes to it, too, in the same conversation."""
+    global _until
+    _until = time.monotonic() + KEPT_S
+    _stay()
+    await _model.rest(prompt)
+
+
+def failed() -> None:
+    global _out
+    _out = time.monotonic() + OUT_S
+    leave()
+
+
+def _stay() -> None:
+    global _leaving
+    if _leaving:
+        _leaving.cancel()
+    _leaving = asyncio.get_running_loop().call_later(KEPT_S, leave)
+
+
+def leave() -> None:
+    """Its processes end (about 200 MB)."""
+    global _model, _until
+    from freefall.providers import claude_cli
+    for talk in (getattr(_model, "_talk", None), getattr(_model, "_spare", None)):
+        if talk:
+            claude_cli._kill(talk.proc)
+    _model, _until = None, 0.0

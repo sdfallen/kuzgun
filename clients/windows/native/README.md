@@ -1,27 +1,29 @@
-# Freefall Windows masaüstü
+# Kuzgun (Windows)
 
-Windows 10 2004 (19041) ve üzeri x64, .NET Framework 4.8. Windows 11 x64 aynı API'leri sağlar. Gerçek makine deneyi Windows 10 22H2'de yapıldı. Bu yerel derleme imzasızdır. Kurucu kullanıcı başına çalışır. Başlat menüsü ve masaüstüne Freefall kısayolu ekler. Eski Windows Preview ayrı kalır.
+Freefall 0.3.0 üzerine kurulu, Windows için baştan yazılmış masaüstü yardımcısı. Python paketi (`src/freefall`), ayar klasörü (`%LOCALAPPDATA%\FreefallDesktop`) ve kurulum klasörü eski adını taşır; böylece eski kurulum yerinde yenilenir, ayarlar ve hafıza kalır.
+
+Windows 10 2004 (19041) ve üzeri x64, .NET Framework 4.8. Windows 11 x64 aynı API'leri sağlar. Gerçek makine deneyi Windows 10 22H2'de yapıldı. Bu yerel derleme imzasızdır. Kurucu kullanıcı başına çalışır. Başlat menüsü ve masaüstüne Kuzgun kısayolu ekler, eski Freefall kısayollarını kaldırır. Eski Windows Preview ayrı kalır.
 
 ## Kullanım
 
-Freefall ekranın üstünde tek bir yazı hapı olarak durur. Ctrl+Alt+F hapı açar ve gizler. Hap sürüklenebilir; konumu hatırlanır.
+Kuzgun ekranın üst ortasında küçük bir yazı hapı olarak durur (240×36). Yazdıkça ve iş yaptıkça iki yana açılır, sonra küçülür; boşken yalnız mikrofon görünür. Ctrl+Alt+F hapı açar ve gizler. Hap sürüklenebilir; konumu hatırlanır.
 
 1. Soruyu veya görevi yaz, Enter'a bas. Shift+Enter yeni satır açar. Esc taslağı temizler; taslak boşken hapı gizler.
-2. Yazdığın soru hapın altındaki mini sohbette görünür, yanıt hemen altına yazılır. Yanıtlar seçilip kopyalanabilir.
+2. Yanıt ekrana, siyah bir zeminde yazılır: beyaz bir nokta akar, zemin onunla genişler, harfler arkasından belirir. Uzun yanıtın tamamı iki saniyede ekrandadır ve okunacak kadar kalır. Yazı tipi Inter'dir (`fonts/`, SIL OFL 1.1).
 3. Görevler sorulmadan, onay beklenmeden ana ekranda gerçek fare ve klavye girdisiyle hemen uygulanır. Hap, görev sürerken çalıştığı adımı gösterir ve odağı alttaki pencereye bırakır. Tıklanan noktada mavi bir halka belirir.
 4. Durdurmak için hızlıca iki kez Esc, haptaki kare düğme veya tepsi menüsündeki Durdur.
 5. Mikrofon düğmesini ya da Ctrl+Alt+Boşluk'u basılı tut ve konuş; bırakınca istek gönderilir. Bir kez dokunursan mikrofon açık kalır ve her cümle bir istek olur (tekrar dokununca kapanır). Söz, tarayıcının kendi konuşma tanımasıyla çözülür (API anahtarı yok, ses Google'a ya da Microsoft'a gider); menüden yerel Vosk seçilebilir.
 6. Sağ tık menüsü: model, hareket hızı (en hızlı, dengeli, dikkatli), bas-konuş, sesi bu bilgisayarda çözme, bağlantı denetimi, konuşmayı unutma, akılda tutulanlar, çıkış.
 
-Planlayıcı modeli sağ tık menüsünden seçilir. Varsayılan en hızlısı olan Claude Haiku 5.5'tir; Claude Sonnet 5.5 de kullanıcının kendi Claude Code CLI'ı (`claude`, Claude aboneliği) üzerinden çalışır. GPT-6.1 Terra ve özel modeller Codex CLI (ChatGPT planı) üzerinden gider. Bir sonraki turun CLI süreci önceden başlatılıp hazırda bekletilir; CLI, Claude Code oturumlarından arındırılmış bir ortamla ve oturum kaydı tutmadan çalışır. Yazı kutusu açıldığında (veya konuşma tuşuna basıldığında) bekleyen süreç bir satırlık sabit bir mesajla ısıtılır; ekran bu sırada gönderilmez. Isınma kutu her açıldığında en çok 4 dakikada bir küçük bir Haiku çağrısı harcar ve ilk eylemi yaklaşık 0,3 sn öne çeker.
+Planlayıcı modeli sağ tık menüsünden seçilir. Varsayılan en hızlısı olan Claude Haiku 5.5'tir; Claude Sonnet 5.6 da kullanıcının kendi Claude Code CLI'ı (`claude`, Claude aboneliği) üzerinden çalışır. GPT-6.1 Terra ve özel modeller Codex CLI (ChatGPT planı) üzerinden gider. Bir sonraki turun CLI süreci önceden başlatılıp hazırda bekletilir; CLI, Claude Code oturumlarından arındırılmış bir ortamla ve oturum kaydı tutmadan çalışır. Yazı kutusu açıldığında (veya konuşma tuşuna basıldığında) bekleyen süreç bir satırlık sabit bir mesajla ısıtılır; ekran bu sırada gönderilmez. Isınma kutu her açıldığında en çok 4 dakikada bir küçük bir Haiku çağrısı harcar ve ilk eylemi yaklaşık 0,3 sn öne çeker.
 
 Uygulamaları Başlat menüsünde aramadan, adıyla açar veya zaten açık penceresini öne getirir (`open "Not Defteri"`, `winapps.py`); pencere girdi alır hale gelmeden yazmaz, odak başka pencereye kaçarsa tuşları göndermez, kapattığı uygulamayı yeniden açmaz. Gerçek görev ölçümü (`bench_tasks.py`, 7 görev, Haiku): hepsi tamamlandı, çoğu tek turda, 1,1–6 sn.
 
-Her turda öndeki pencerenin tıklanabilir öğeleri (düğme, menü, bağlantı, metin alanı) UI Automation ile okunup modele numaralı liste olarak verilir (`uia.py`, `uia/Uia.cs` → `freefall-uia.exe`); model koordinat tahmin etmek yerine `press #4` veya `type #7 "..."` yazabilir. Okuma 20–90 ms sürer, 400 ms'yi aşarsa o tur yalnızca ekran görüntüsüyle devam eder. Tıklamadan hemen önce öğenin hâlâ aynı yerde olduğu denetlenir. Kalabalık sayfada istekte adı geçen öğeler listenin başına alınır.
+Her turda öndeki pencerenin tıklanabilir öğeleri (düğme, menü, bağlantı, metin alanı) UI Automation ile okunup modele numaralı liste olarak verilir (`uia.py`, `uia/Uia.cs` → `kuzgun-uia.exe`); model koordinat tahmin etmek yerine `press #4` veya `type #7 "..."` yazabilir. Okuma 20–90 ms sürer, 400 ms'yi aşarsa o tur yalnızca ekran görüntüsüyle devam eder. Tıklamadan hemen önce öğenin hâlâ aynı yerde olduğu denetlenir. Kalabalık sayfada istekte adı geçen öğeler listenin başına alınır.
 
-Uygulama olmayan bir ad ("Poyraz'ı aç", "Poyraz'a yaz") kişi, sohbet, şarkı veya sayfa sayılır: ekranda varsa tıklanır, yoksa uygulamanın içinde aranır. Bulunamayan bir ad görevi bitirmez, model başka yol dener. "Poyraz'a … yaz" mesajı sorulmadan gönderir.
+Uygulama olmayan bir ad ("Toprak'ı aç", "Toprak'a yaz") kişi, sohbet, şarkı veya sayfa sayılır: ekranda varsa tıklanır, yoksa uygulamanın içinde aranır. Bulunamayan bir ad görevi bitirmez, model başka yol dener. "Toprak'a … yaz" mesajı sorulmadan gönderir.
 
-Claude Code kurulu değilse hapın altında **Kur**, giriş yapılmamışsa **Giriş yap** düğmesi çıkar (`signin.py`). Kurulum resmî `https://claude.ai/install.ps1` betiğiyle, giriş `claude auth login` ile tarayıcıda yapılır; Freefall parolayı veya anahtarı görmez.
+Claude Code kurulu değilse hapın altında **Kur**, giriş yapılmamışsa **Giriş yap** düğmesi çıkar (`signin.py`). Kurulum resmî `https://claude.ai/install.ps1` betiğiyle, giriş `claude auth login` ile tarayıcıda yapılır; Kuzgun parolayı veya anahtarı görmez.
 
 Bir klasörü ya da dosyayı incelemesi istendiğinde (özel bir kalıp gerekmez) model onu açar ve içindeki metni diskten ister (`reading.py`); dosyaların ne işe yaradığını kısaca yazar. Adlar masaüstünde ve kullanıcının klasörlerinde aranır. Metin, kod ve Word/Excel/PowerPoint dosyaları ile PDF okunur; resimler ve taranmış (metinsiz) PDF’ler okunmaz. Okunan metin (en çok yaklaşık 36.000 karakter) seçili modele gider; `.env` ve anahtar dosyaları okunmaz.
 
@@ -31,12 +33,26 @@ Kısa ve bilinen istekler ekran görüntüsü ve model olmadan hemen yapılır (
 
 | İş | Nasıl | Dosya |
 | --- | --- | --- |
-| Ses, parlaklık, karanlık/açık tema, Bluetooth, Wi-Fi, ekran kilidi | Pencere açılmadan, Windows'un kendi çağrılarıyla | `quick.py` |
+| Ses, parlaklık, karanlık/açık tema, gece ışığı, Bluetooth, Wi-Fi, ekran kilidi, zamanlı kapanma | Pencere açılmadan, Windows'un kendi çağrılarıyla (gece ışığı kendi ayar sayfasından) | `quick.py` |
+| Oyun, araç, simülasyon, davetiye, grafik yapma ("bana bir uzay oyunu yap"), sonra cümleyle değiştirme ("gemiyi kırmızı yap") | Tek HTML dosyası; ikinci bir konuşma yazar, yazılırken tarayıcıda canlı görünür, ilk açılışta hata verirse kendisi düzeltir. `Belgeler\Kuzgun` içinde kalır | `maker.py` |
+| Fotoğraf düzenleme: sinema, neon, eski, siyah beyaz, arka plan silme/değiştirme/bulanıklaştırma, kırpma, yazı, kolaj | Pencere açılmadan, yeni dosya olarak; arka planı bilgisayarda kurulu PowerPoint ayırır, bir siteye yüklenmez | `photo.py` |
+| Video düzenleme: kesme, birleştirme, parçalara bölme, sessiz yerleri atma, dikey/kare, müzik, başlık, ses, sesi ayırma, kare alma, fotoğraflardan video | Windows'un kendi düzenleyicisi; ekran kartı kullanılmaz (eski sürücülerde hata veriyor). Hızlandırma ve renk efekti yoktur | `video.py`, `video/Video.cs` |
+| İnternetten tabloya gerçek linkler | Modele kısaltılmış verilen adresler yazılırken tamamlanır; Excel'de tıklanabilir "Aç" olur | `webpage.py` |
+| Alarm, zamanlayıcı, hatırlatma (her gün de olur) | Windows'un zamanlanmış bildirimi; Kuzgun kapalıyken de gelir, uyuyan bilgisayarda uyanınca gösterilir. Her gün olanlar 30 gün için kurulur | `alarms.py` |
+| Pencereleri yan yana dizme, birini bir kenara koyma | Doğrudan yerleştirilir | `winapps.py` |
+| İnternet hızı, en çok yer tutan klasörler, bilgisayarın parçaları ve yükü | Doğrudan ölçülür ve okunur | `pcinfo.py` |
+| Bir metni panoya koyma | Fareyle seçmeden | `keys.py` |
 | Dosya taşıma, kopyalama, adlandırma, klasöre ayırma, çöpe atma, geri alma | Pencere açılmadan; hiçbir dosyanın üstüne yazılmaz | `files.py` |
+| Sıkıştırma ve açma (zip, rar, 7z), PDF/Word/resim dönüştürme, duvar kâğıdı, ekran görüntüsü kaydetme | Pencere açılmadan; Office dosyaları kurulu Office ile | `files.py` |
+| "Bu videoda ne anlatılıyor", videoda bir konunun geçtiği ana gitme | YouTube'un kendi transkriptinden; transkripti olmayan video okunamaz | `webpage.py` |
+| Trendyol, Hepsiburada, n11 ve Amazon'da ürün arama | Web araması yerine mağazanın kendi arama sayfası | `webpage.py` |
 | Şarkı, video, bir kanalın en yeni videosu | YouTube'da bulunup doğrudan açılır | `webpage.py` |
 | Yol tarifi, haber, fiyat, karşılaştırma, bir sitede arama | Google Haritalar, web araması, aynı anda 60 sayfaya kadar | `webpage.py` |
 | Excel, PowerPoint, Word | Yazı bir kerede girer; kısayollar Office'in Türkçe sürümünden okunmuştur | `keys.py` |
-| Paint'te renkli çizim | Renkleri ve boyamayı motor yapar | `pen.py` |
+| Paint'te renkli çizim, tarayıcıdaki çizim sitelerinde de çizme ve doldurma | Paint'te renkleri ve boyamayı motor yapar; başka programda model önce rengi tıklar | `pen.py` |
+| Ekrandaki soruyu çizerek ve yazarak anlatma: koordinat sistemi, eğri, üçgen, açı, adım adım cümleler | Model yalnızca neyin çizileceğini söyler; yeri, ölçüyü ve etiketleri motor hesaplar, istemci elle çizer gibi sırayla oynatır. Boş yer varsa doğrudan ekrana, yoksa kendi zeminine; X ile kapanır | `board.py`, `Pen.cs` |
+| Resimde ya da ekranda isteneni bulup yuvarlak içine alma | Çizim, kullanıcı tekerleği çevirince ya da tıklayınca silinir | `Overlay.cs`, `Pen.cs` |
+| Zor işte Claude Sonnet 5.6: soru çözme ve konu anlatma, Paint'te resim, sıfırdan site ve oyun | Kendiliğinden geçer, istek yazılırken hazırlanır, iş bitince Haiku'ya döner; yanıt vermezse işi Haiku tamamlar | `strong.py` |
 | Satranç, 2048, Sudoku, Tetris | Tahta ekrandan okunur, hamleyi yerel çözücü seçer | `chess_play.py`, `puzzles.py`, `tetris.py` |
 | Ekranda öğretme, bir şeyi bekleme, hatırlatma | Kutu ve etiketle gösterir, kullanıcı yapınca sürer | `bridge.py` |
 | Canlı altyazı ve çeviri, duyulanlardan not | Bilgisayarın sesi dinlenir | `captions.py` |
@@ -50,7 +66,9 @@ Enter'dan ilk fare/klavye eylemine ölçülen süre (boş test penceresine yazma
 
 Satranç oynaması istendiğinde model chess.com’un bilgisayara karşı sayfasını açıp oyunu başlatır ve `open "chess engine"` ile tahtayı `chess_play.py` dosyasına bırakır. Bu dosya tahtayı ekrandan okur, hamleyi yerel Stockfish’e seçtirir ve oynar (hamle başına yaklaşık 0,6 sn, model çağrısı yok). Yalnızca başlığı bilgisayara karşı oyunu gösteren sayfada ve başlangıç konumundan çalışır; insanlara karşı çalışmaz. Deneme: `bench_browser.py oyun`. Geliştirme klasöründe `stockfish/stockfish.exe` gerekir (depoya eklenmez).
 
-Düz sol tıklamalar Windows dokunma girdisiyle yapılır (`finger.py`); kullanıcının faresi yerinde kalır. Eski programlarda Windows imleci dokunulan yere taşır, Freefall birkaç milisaniye içinde geri koyar. Sağ tık, çift tık, sürükleme, üzerine gelme, kaydırma ve 10 saniye içinde aynı yere yapılan ikinci tıklama gerçek fareyle yapılır; kaydırma ve çift tıktan sonra imleç eski yerine döner.
+Düz sol tıklamalar Windows dokunma girdisiyle yapılır (`finger.py`); kullanıcının faresi yerinde kalır. Eski programlarda Windows imleci dokunulan yere taşır, Kuzgun birkaç milisaniye içinde geri koyar. Sağ tık, çift tık, sürükleme, üzerine gelme, kaydırma ve 10 saniye içinde aynı yere yapılan ikinci tıklama gerçek fareyle yapılır; kaydırma ve çift tıktan sonra imleç eski yerine döner.
+
+Hap, Kuzgun'un imleci ve ekrana yazdıkları modelin gördüğü ekran görüntüsüne girmez. Windows 10 bunu `AllowsTransparency` kullanan pencerelerde reddettiği için (hata 8) saydamlık masaüstü birleştiricisinden alınır (`Overlay.cs`, `Data.Unseen`). Hapın durduğu yere yapılan bir tıklama 0,4 saniyeliğine hapın içinden geçip alttaki pencereye ulaşır (`winapps.py`, `let_through`).
 
 Tüm animasyonlar 60 FPS hedefli WPF zaman çizelgeleriyle çalışır ve yalnızca dönüşüm ile saydamlığı değiştirir. Smoke testi çalışma sırasında saniyedeki kare sayısını ölçer.
 
@@ -67,7 +85,7 @@ MIT lisanslı 0.3.0 kaynak ağacı, Windows başlangıç noktası `12d26f1`. Etk
 | ChatGPTPlanOption, ModelChoice, FirstModel, AgentAccounts, KeychainDraft/Write | Mevcut ChatGPT/Codex ve çevrimdışı gösterim. Windows ACL kontrolü upstream sağlayıcıda. Keychain, başka bulut sağlayıcıları, yerel LLM kurulumu ve tarayıcıyla hesap açma akışı yok |
 | Theme, BuddyModel, BuddyViews, Flight, Companion, Overlay | Koyu hap teması, odak halesi, gönderimde parlama, dönen gösterge, adım başlığında ışık bandı, ses dalgası, tıklama halkası. Hepsi 60 FPS hedefli WPF zaman çizelgeleri |
 | DrawLayer, DrawOverlay, DrawGeometry, Draw, Guide | Çizim bütçesi ve komut doğrulama motorda. WPF Canvas üzerinde nokta, kutu, daire, elips, vurgu, çizgi, ok, basamak, kart, etiket, metin, kalem ve silme. Erişilebilirlik öğesine sabitleme, manuel çizim düzenleyicisi ve pencere taşıma takibi yok. Görev bitince katman geçicidir |
-| ShareView, Displays, Capture, FrameGate, OwnWindows, SecureFieldMask, ScreenCaptureKit | Ana monitörün tamamı MSS ile, saniyede 5 kare, uzun kenar 1280. Freefall'ın kendi pencereleri yakalamaya girmez. Karma DPI garantili değil |
+| ShareView, Displays, Capture, FrameGate, OwnWindows, SecureFieldMask, ScreenCaptureKit | Ana monitörün tamamı MSS ile, saniyede 5 kare, uzun kenar 1280. Kuzgun'un kendi pencereleri yakalamaya girmez. Karma DPI garantili değil |
 | BrainProcess, BrainConnection, ClientSession, protocol/freefall-protocol.v1.json, clients/core | Bütün görevler için tek, hazırda bekleyen Python süreci. Özel stdin/stdout JSON köprüsü aynı Brain, SafetyGate, Executor ve Capturer sınıflarına gider. WebSocket sunucusu açılmaz. Rust headless istemcisi ve protokol yetenekleri değişmez |
 | AX, Elements, KeyboardLayout, EventPoster, Executor, InputTap, InjectedInput | Ana ekranın tamamında mevcut WindowsBackend ve işaretli SendInput. Tıklama, yazma, tuş, kaydırma, basılı tutma ve sürükleme açık. Hap, çizim katmanı ve tıklama halkası ekran yakalamasından hariç tutulur. Öğeler UI Automation ile okunur, uygulamalar adıyla açılır |
 | Safety, ControlPermission, InputReadiness, ConfirmPill, SeenCommands | Onay sorulmaz; motorun her onay isteği anında kabul edilir. Paylaşılan güvenlik kapısındaki sabit ret listesi (ör. tehlikeli kabuk metni) bazı satırları yine reddeder; her satırı reddedilen görev "İlerleyemedi" bildirimiyle biter. Esc × 2, ekran kaybı ve kanca hatası durdurur |

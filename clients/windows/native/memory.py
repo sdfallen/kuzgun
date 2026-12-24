@@ -1,4 +1,4 @@
-"""What the user asked Freefall to always keep in mind: one line each in a text
+"""What the user asked Kuzgun to always keep in mind: one line each in a text
 file the user can open from the app's menu and edit."""
 from __future__ import annotations
 

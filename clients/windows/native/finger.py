@@ -1,4 +1,4 @@
-"""Freefall's own pointer: taps by touch injection, so the user keeps the mouse.
+"""Kuzgun's own pointer: taps by touch injection, so the user keeps the mouse.
 
 Windows has one mouse cursor, but a touch is a separate contact. Apps that read
 touch themselves (browsers, Store apps) never move the cursor. For older apps
@@ -11,6 +11,7 @@ import threading
 import time
 from ctypes import wintypes as W
 
+import winapps
 from freefall.act import interrupt_win
 from freefall.act.events import OSEvent
 
@@ -71,6 +72,7 @@ class Finger:
             self._home = now
         self._tap = x, y
         interrupt_win.tapped_at = time.monotonic()
+        winapps.let_through(x, y)
         t.pointer.flags = DOWN
         if not self.user32.InjectTouchInput(1, ctypes.byref(t)):
             return False

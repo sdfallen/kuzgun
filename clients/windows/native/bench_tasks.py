@@ -41,7 +41,7 @@ for i, task in enumerate(TASKS):
     b.stdin.close(); b.wait(30)
     history.append("Kullanıcı: " + task)
     reply = said[-1] if said else (end[2] if end else "")
-    if reply: history.append("Freefall: " + reply)
+    if reply: history.append("Kuzgun: " + reply)
     turns = sum(1 for l in open(trace, encoding="cp1254", errors="replace") if " turn " in l and "frame #" in l)
     print(json.dumps(dict(task=task, end=end, turns=turns, steps=steps, said=said), ensure_ascii=False), flush=True)
     time.sleep(1.5)

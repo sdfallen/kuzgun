@@ -127,9 +127,9 @@ def main():
                            lambda n=n: bb.seen(f"BASILDI {n}"))
             elif name == "follow":  # a second task the moment the first one ends
                 page("chat")
-                result("first task", run(text="Poyraz'ı aç"), engine, lambda: bb.seen("SOHBET Poyraz"))
+                result("first task", run(text="Toprak'ı aç"), engine, lambda: bb.seen("SOHBET Toprak"))
                 result("second task at once", run(text="ona akşam geliyor musun yaz"), engine,
-                       lambda: bb.seen("MESAJ Poyraz", "geliyor musun"))
+                       lambda: bb.seen("MESAJ Toprak", "geliyor musun"))
             elif name == "steer":  # another wish while the first one runs
                 page("list")
                 run(text="Ürün 90'ı sepete ekle")
@@ -161,7 +161,7 @@ def main():
                 result("new task after a stop", run(text="Öğe 60'a tıkla", front=hwnd), engine, lambda: bb.seen("BASILDI 60"))
             elif name == "teach":  # the user does it, Freefall points; then it takes over
                 page("chat")
-                sent, at, marks = run(text="Poyraz'a nasıl mesaj atacağımı adım adım göster, tıklamaları ben yapacağım"), None, []
+                sent, at, marks = run(text="Toprak'a nasıl mesaj atacağımı adım adım göster, tıklamaları ben yapacağım"), None, []
                 typed = False
                 for turn in range(5):
                     while (e := engine.until("step", "draw", "end")[1])["event"] == "draw" or not e.get("text", "").startswith("wait user"):
@@ -173,14 +173,14 @@ def main():
                     print(f"     step {turn + 1} after {time.perf_counter() - sent:.2f}s: {marks[-1:]} at {e.get('at')}", flush=True)
                     sent = time.perf_counter()
                     write = not typed and "yaz" in str(marks[-1:]).lower()
-                    user(e.get("at"), "poyraz" if write else "")
+                    user(e.get("at"), "toprak" if write else "")
                     typed = typed or write
                     time.sleep(.3)
-                    if sure := bb.seen("SOHBET Poyraz"):
+                    if sure := bb.seen("SOHBET Toprak"):
                         break
                 engine.until("step")
                 result("taught, then takes over", run(text="tamam gerisini sen yap, merhaba yaz"), engine,
-                       lambda: sure and bb.seen("MESAJ Poyraz", "merhaba"))
+                       lambda: sure and bb.seen("MESAJ Toprak", "merhaba"))
             elif name == "watch":  # nothing is asked of the model while nothing happens
                 page("watch")
                 result("when it is ready, press", run(text="Rapor hazır olunca İndir düğmesine bas"), engine,

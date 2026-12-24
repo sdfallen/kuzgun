@@ -1,9 +1,11 @@
 """Drawing with the mouse in a paint program or on a whiteboard: whole strokes, as fast as the program follows."""
 from __future__ import annotations
 
+import ctypes
 import math
 import re
 import time
+from ctypes import wintypes
 
 import winapps
 from freefall.act.events import OSEvent
@@ -67,7 +69,10 @@ def canvas(hwnd: int) -> tuple[int, int, int, int] | None:
     inside = view and winapps.user32.FindWindowExW(view, None, None, None)
     if not inside:
         return None
-    left, top, right, bottom = winapps.rect(inside)
+    size = wintypes.RECT()
+    winapps.user32.GetClientRect(wintypes.HWND(inside), ctypes.byref(size))  # without its scroll bars
+    left, top = winapps.rect(inside)[:2]
+    right, bottom = left + size.right, top + size.bottom
 
     def end(strip):
         """Past the last pixel that is not of the bluish ground around the picture."""
@@ -79,6 +84,13 @@ def canvas(hwnd: int) -> tuple[int, int, int, int] | None:
     return left + MARGIN, top + MARGIN, left + end(across), top + end(down)
 
 
+def shown(area, m) -> tuple[int, int, int, int]:
+    """The same part in the screenshot. Its end lies past its last pixel, and may be the edge of the screen."""
+    def on(x, y):
+        return m.to_shot(min(max(x, m.origin_x), m.origin_x + m.width_pt - 1), min(max(y, m.origin_y), m.origin_y + m.height_pt - 1))
+    return *on(*area[:2]), *on(area[2] - 1, area[3] - 1)
+
+
 def rgb(name: str) -> tuple[int, int, int]:
     """The nearest of the twenty."""
     if not name.startswith("#"):
@@ -88,25 +100,34 @@ def rgb(name: str) -> tuple[int, int, int]:
 
 
 def swatch(colour, box) -> tuple[int, int] | None:
-    """Where the palette above the canvas has the colour: the last field of it, after the one that shows the colour in use."""
+    """Where the palette above the canvas has the colour. Two fields beside each other give the places of their whole row: white,
+    gray and black are also in the title bar, whose last white place is the button that closes the window."""
     import mss
     left, top, right, bottom = box
     with mss.MSS() as screen:
         shot = screen.grab(dict(left=left, top=top, width=right - left, height=bottom - top))
-    raw, wide, run = bytes(shot.raw), shot.width * 4, bytes((*reversed(colour), 255)) * SWATCH
-    found = None
-    for y in range(shot.height):
-        x = raw.rfind(run, y * wide, (y + 1) * wide)
-        if x >= 0 and (found is None or x // 4 % shot.width > found[0] + SWATCH):
-            found = x // 4 % shot.width, y
-    return found and (left + found[0] + SWATCH // 2, top + found[1] + SWATCH // 2)
+    raw, wide, twenty = bytes(shot.raw), shot.width * 4, list(COLOURS.values())
+    row, column = divmod(twenty.index(colour), 10)
+
+    def field(colour):  # the last one of it: the first shows the colour in use
+        run, found = bytes((*reversed(colour), 255)) * SWATCH, None
+        for y in range(shot.height):
+            x = raw.rfind(run, y * wide, (y + 1) * wide)
+            if x >= 0 and (found is None or x // 4 % shot.width > found[0] + SWATCH):
+                found = x // 4 % shot.width, y
+        return found
+    one, two = field(twenty[row * 10 + 2]), field(twenty[row * 10 + 3])
+    if not one or not two or one[1] != two[1] or not SWATCH < two[0] - one[0] < 5 * SWATCH:
+        return None
+    return left + one[0] + (column - 2) * (two[0] - one[0]) + SWATCH // 2, top + one[1] + SWATCH // 2
 
 
-def rows(outline: list[tuple[float, float]]) -> list[list[tuple[float, float]]]:
+def rows(outline: list[tuple[float, float]], step: float | None = None) -> list[list[tuple[float, float]]]:
     """The strokes that fill a closed shape: to and fro, row under row."""
+    step = step or ROW
     edges = [(a, b) for a, b in zip(outline, outline[1:] + outline[:1]) if a[1] != b[1]]
     done, open_ = [], []
-    y, end = min(p[1] for p in outline) + ROW, max(p[1] for p in outline)
+    y, end = min(p[1] for p in outline) + step, max(p[1] for p in outline)
     while y < end:
         at = sorted(a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]) for a, b in edges if min(a[1], b[1]) <= y < max(a[1], b[1]))
         spans = list(zip(at[::2], at[1::2]))
@@ -115,7 +136,7 @@ def rows(outline: list[tuple[float, float]]) -> list[list[tuple[float, float]]]:
             open_ = [[] for _ in spans]
         for line, (x1, x2) in zip(open_, spans):
             line += [(x2, y), (x1, y)] if len(line) % 4 else [(x1, y), (x2, y)]
-        y += ROW
+        y += step
     return [line for line in done + open_ if len(line) > 1]
 
 

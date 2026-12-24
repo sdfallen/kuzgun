@@ -49,6 +49,15 @@ def snapshot(hwnd: int, timeout_s: float = 4.0) -> dict:
 _shown = ("", None)  # the address and window of the page read last
 
 
+def showing(url: str) -> bool:
+    """Is exactly this page the one in front? Then it is read as it stands, scripts done, and not loaded again."""
+    def bare(address):
+        at = urllib.parse.urlsplit(address)
+        return at.netloc.removeprefix("www."), at.path.rstrip("/"), urllib.parse.unquote_plus(at.query)
+    front = browser()
+    return bool(front) and bare(snapshot(front, 1.5).get("url") or "") == bare(url)
+
+
 def reusable() -> bool:
     """Is the tab in front the one the last read opened? The next page goes
     there too, instead of leaving a tab behind for each page looked at."""
@@ -130,10 +139,40 @@ def _same(url: str, target: str) -> bool:
 
 
 _known: list[str] = []  # link N of this task is _known[N - 1]
+TREE_S = 2.0  # how long a page in front may take to tell its text
+SHOWN = 60  # characters of a link's path the model gets
 
 
 def address(n: int) -> str | None:
     return _known[n - 1] if 0 < n <= len(_known) else None
+
+
+ADDRESS = re.compile(r"""(?:https?://)?(?:www\.)?((?:[\w-]+\.)+[a-z]{2,})(/[^\s"'<>|;]+)""", re.I)
+
+
+def whole(text: str) -> str:
+    """`text` with the addresses in it as they really are: the model copies them from the
+    lists of links, where a long one is cut."""
+    used: dict[str, int] = {}
+
+    def real(m):
+        fits = [k for k in _known if (at := urllib.parse.urlsplit(k)).path[:SHOWN] == m[2] and len(at.path) > SHOWN
+                and at.netloc.removeprefix("www.").lower() == m[1].lower()]
+        used[m[0]] = used.get(m[0], -1) + 1  # two that begin alike: in their order
+        return fits[min(used[m[0]], len(fits) - 1)] if fits else m[0]
+    return ADDRESS.sub(real, text) if _known and "/" in text else text
+
+
+def in_cells(text: str, turkish: bool) -> str:
+    """For Excel: a cell that is only an address becomes a word to click."""
+    call = '=KÖPRÜ("{}"{}"Aç")' if turkish else '=HYPERLINK("{}"{}"Open")'
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\International") as key:
+            between = winreg.QueryValueEx(key, "sList")[0]
+    except OSError:
+        between = ";" if turkish else ","
+    return re.sub(r'(^|[\t\n])(https?://[^\s"]{1,250})(?=[\t\n]|$)', lambda m: m[1] + call.format(m[2], between), text)
 
 
 def _links(url: str, links: list, words: set[str]) -> list[str]:
@@ -151,7 +190,7 @@ def _links(url: str, links: list, words: set[str]) -> list[str]:
             continue
         seen.add(key)
         fit = 0 if search else len(words & set(winapps.fold(name + " " + to[:200]).split())) + at.path.lower().endswith(".pdf")
-        site = "" if WRAPPED.search(to) else f" ({at.netloc.removeprefix('www.')}{at.path[:60]})"
+        site = "" if WRAPPED.search(to) else f" ({at.netloc.removeprefix('www.')}{at.path[:SHOWN]})"
         out.append((-fit, len(out), name + site, to))
     lines = []
     for _, _, name, to in sorted(out)[:LINKS]:
@@ -171,7 +210,10 @@ def read(url: str | None, words: set[str], stopped, opened: bool = False) -> str
     if not url:
         if not front:
             raise OSError("no browser window is open")
-        shot = snapshot(front)
+        shot, until = snapshot(front), time.monotonic() + TREE_S
+        while not shot.get("text") and not shot.get("url") and time.monotonic() < until and not stopped():
+            time.sleep(.1)  # Chrome begins to tell what a page holds only when it is first asked
+            shot = snapshot(front)
         url = shot.get("url") or ""
         if (shot.get("text") or "").strip() and not urllib.parse.urlsplit(url).path.lower().endswith(".pdf"):
             return _page(url, shot, words)
@@ -209,7 +251,7 @@ def read(url: str | None, words: set[str], stopped, opened: bool = False) -> str
             if not wrapped and (_same(at, url) or (at and time.monotonic() > end - LOAD_S / 2)):
                 shot = seen
                 still = still + 1 if size and abs(size - last) <= size * .05 else 0
-                if still >= (1 if size > 400 else 3):
+                if still >= (1 if size > 400 else 3 if size > 60 else 15):  # next to nothing: scripts are still to draw it
                     break  # the text has stopped growing; a short one may be a page still loading
                 last = size
         if time.monotonic() > end:
@@ -321,6 +363,31 @@ def _enough(got: dict, url: str, words: set[str]) -> bool:
 
 def results_page(query: str) -> str:
     return RESULTS + urllib.parse.quote_plus(query)
+
+
+# The shops people name here: where each lists what it has, and how it puts the well rated first.
+SHOPS = {"trendyol": ("https://www.trendyol.com/sr?q=", "&pr=4.5&sst=MOST_RATED"), "hepsiburada": ("https://www.hepsiburada.com/ara?q=", ""),
+         "n11": ("https://www.n11.com/arama?q=", ""), "amazon": ("https://www.amazon.com.tr/s?k=", "&s=review-rank")}
+SHOP = re.compile(rf"\b({'|'.join(SHOPS)})(?:\.com(?:\.tr)?)?(?P<there>['’]?[dt][ae]n?)?\b", re.I)
+BUYING = re.compile(r"\bucuz|\buygun fiyat|\bfiyat|satın al|sipariş|\blira|\btl\b|\böner|\ben (?:iyi|çok satan)|\bpuan\w* (?:en )?yüksek|\byüksek puan", re.I)
+ABOUT_IT = re.compile(r"iade|kargo|müşteri|kupon|\bkod|telefon numar|iletişim|şikayet|nasıl|nedir|kimin|hisse|ilan|uygulama|sahibi|üyelik|prime|satıcı ol|"
+                      r"web services|\baws\b|nehri?\b|orman|kurucu|kuruld|ne zaman|\blig|haber|\bkim\b|çalışan|çalışma|maaş|borsa|tarih", re.I)
+RATED = re.compile(r"(?:en )?(?:yüksek|çok|iyi) (?:puan|yorum|değerlendir)\w*|puan\w*(?: en)? (?:yüksek|iyi)\w*|en (?:iyi|beğenilen)\w*", re.I)
+NOISE = re.compile(r"\b(?:en )?(?:ucuz|uygun|çok satan)\w*|\bfiyat\w*|\b(?:ürün|öneri|yorum|site|model)(?:ler|lar)?[iı]?\b|\bsatın al\w*|\bhangisi\b|"
+                   r"\b[\d.]+ ?(?:tl|lira)\w*(?:['’]\w+)?(?: alt\w*)?|\balt[ıi](?:nda)?\b|\ben\b|\b20[23]\d\b", re.I)
+
+
+def shop(wanted: str, asked: str = "") -> str | None:
+    """The page of the shop named in a search for something to buy ("Trendyol'da", a price, the best one):
+    it knows its prices, the web does not. asked: the user's own words."""
+    named, both = SHOP.search(wanted), f"{wanted} {asked}"
+    if not named or ABOUT_IT.search(both) or not (BUYING.search(both) or any(m["there"] for m in SHOP.finditer(both))):
+        return None
+    words = SHOP.sub(" ", wanted)
+    rated = RATED.search(words)
+    words = " ".join(NOISE.sub(" ", RATED.sub(" ", words)).split())
+    where, best = SHOPS[named[1].lower()]
+    return where + urllib.parse.quote_plus(words) + (best if rated else "") if words else None
 
 
 def _query(url: str) -> tuple[str, str]:

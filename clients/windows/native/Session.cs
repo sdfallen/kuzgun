@@ -29,7 +29,7 @@ partial class Desktop {
     void Stop(){
         overlay.Clear();
         if(child==null)return;
-        if(op=="run")Label("WorkTitle").Text="Duruyor…";
+        if(op=="run")Show("WorkTitle","Duruyor…");
         Write(new{op="stop"});
         if(quitting||op!="run"&&op!="mic")StopPipe(); // the engine stays for the next task
         var pending=child;int asked=serial;
@@ -160,7 +160,7 @@ partial class Desktop {
     void Need(string what,string why=""){
         failed=true;signedIn=false;overlay.Clear();
         bool install=what=="missing";
-        Notice(why!=""?why:install?"Freefall, Claude Code ile çalışır. Bu bilgisayarda kurulu değil.":
+        Notice(why!=""?why:install?"Kuzgun, Claude Code ile çalışır. Bu bilgisayarda kurulu değil.":
             "Claude hesabına giriş yapılmamış.",Info,button:install?"Kur":"Giriş yap",act:SetUp);
     }
     void SetUp(){
@@ -185,6 +185,8 @@ partial class Desktop {
         case "2048": return "2048 oynuyor  "+rest;
         case "play": return "Açıyor  "+rest;
         case "set": return rest;
+        case "late": return "Yanıt gecikiyor, internet yavaş olabilir…";
+        case "make": return rest=="0"?"Hazırlıyor…":rest=="-1"?"Deneyip düzeltiyor…":"Yazıyor  "+rest+" satır";
         case "Tetris": return "Tetris oynuyor  "+rest+" satır";
         case "sudoku": return "Sudoku çözüyor  "+rest;
         case "chess": return "Satranç oynuyor  "+rest;
@@ -198,7 +200,7 @@ partial class Desktop {
         }
     }
     /// What the microphone has understood so far, where the status is.
-    void Heard(string words)=>Label(Running?"WorkTitle":"Hint").Text=words;
+    void Heard(string words)=>Show(Running?"WorkTitle":"Hint",words);
     void Event(Map d){
         var text=d.S("text");
         if(d.S("need")!=""){started=true;Need(d.S("need"),d.S("event")=="setup"?text:"");return;}
@@ -246,9 +248,9 @@ partial class Desktop {
             if((int)d.N("n")==serial)Idle(); // else another request is already on its way
             break;
         case "ready":
-            started=true;Label("WorkTitle").Text="Düşünüyor…";break;
+            started=true;Show("WorkTitle","Düşünüyor…");break;
         case "step":
-            Label("WorkTitle").Text=Doing(text);
+            Show("WorkTitle",Doing(text));
             if(d.TryGetValue("at",out object at)&&at is Map spot)
                 overlay.Aim(spot.N("x"),spot.N("y"),spot.S("click")=="True");
             break;
@@ -256,18 +258,18 @@ partial class Desktop {
         case "aside": // a board is being read from the screen: nothing of ours may lie on it
             overlay.Clear();overlay.Cursor.Leave(Dock());break;
         case "answer":
-            answered=true;Say("assistant",text);overlay.Say(text,Below());break;
+            answered=true;Say("assistant",text);overlay.Say(text,Pill());break;
         case "draw":
             if(d.S("verb")=="answer"||d.S("verb")=="el_answer"){
                 var words=((Map)d["args"]).S("text");
-                answered=true;Say("assistant",words);overlay.Say(words,Below());break;
+                answered=true;Say("assistant",words);overlay.Say(words,Pill());break;
             }
             overlay.Draw(d);break;
         case "end":
-            started=true;
+            started=true;overlay.Rest();
             string status=d.S("status");
             if(status=="done"||status=="unverified"){
-                if(!answered){Say("assistant",text!=""?text:"Tamamlandı.");overlay.Say(text!=""?text:"Tamamlandı.",Below());}
+                if(!answered){Say("assistant",text!=""?text:"Tamamlandı.");overlay.Say(text!=""?text:"Tamamlandı.",Pill());}
                 HideNotice();
             }
             else if(status=="stopped")Notice(text!=""?text:"Durduruldu.",Halt,ms:3000);

@@ -16,6 +16,10 @@ using System.Windows.Threading;
 using Forms=System.Windows.Forms;
 using Map=System.Collections.Generic.Dictionary<string,object>;
 
+[assembly:AssemblyTitle("Kuzgun")] // how the Task Manager calls it
+[assembly:AssemblyProduct("Kuzgun")]
+[assembly:AssemblyVersion("0.5.0.0")]
+
 partial class Desktop {
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd,int id,uint flags,uint key);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd,int id);
@@ -32,6 +36,11 @@ partial class Desktop {
     delegate void WinEvent(IntPtr hook,uint ev,IntPtr hwnd,int obj,int child,uint thread,uint time);
     [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min,uint max,IntPtr module,WinEvent fn,uint pid,uint thread,uint flags);
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr h,IntPtr region,bool draw);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int left,int top,int right,int bottom);
+    [DllImport("gdi32.dll")] static extern int CombineRgn(IntPtr to,IntPtr a,IntPtr b,int how);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int width,int height,uint flags);
 
     const int ExStyle=-20, NoActivate=0x08000000, ToolWindow=0x80;
     readonly Window composer;
@@ -66,7 +75,7 @@ partial class Desktop {
     bool Running=>child!=null&&op=="run";
     // The planner, fastest first. Claude models run through the user's Claude Code CLI,
     // GPT-6.1 Terra and custom names through their Codex CLI (ChatGPT plan).
-    static readonly string[] Models={"claude-cli:claude-haiku-5-5","claude-cli:claude-sonnet-5-5","gpt-6.1-terra",null,"demo"};
+    static readonly string[] Models={"claude-cli:claude-haiku-5-5","claude-cli:claude-sonnet-5-6","gpt-6.1-terra",null,"demo"};
     static readonly string[] Paces={"En hızlı","Dengeli (adımları izleyebilirsin)","Dikkatli (yavaş yavaş gösterir)"};
     static readonly string[] ModelTitles={"Claude Haiku 5.5 (en hızlı)","Claude Sonnet 5.5","GPT-6.1 Terra (Codex)","Özel Codex modeli","Çevrimdışı örnek"};
     const int Custom=3, Demo=4;
@@ -99,11 +108,11 @@ partial class Desktop {
         }
         using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Composer.xaml"))
             composer=(Window)XamlReader.Load(stream);
-        handle=new WindowInteropHelper(composer).EnsureHandle();
-        SetWindowLong(handle,ExStyle,GetWindowLong(handle,ExStyle)|ToolWindow);
-        SetWindowDisplayAffinity(handle,0x11); // never part of the screen the model sees
+        handle=Data.Unseen(composer,ToolWindow); // never part of the screen the model sees
         HwndSource.FromHwnd(handle).AddHook(Keys);
         watch=(hook,ev,h,obj,kid,thread,time)=>{
+            // A Store app that opens can come to lie above windows that are always on top, and stay there.
+            if(h!=handle)SetWindowPos(handle,(IntPtr)(-1),0,0,0,0,0x13); // TOPMOST; NOSIZE|NOMOVE|NOACTIVATE
             GetWindowThreadProcessId(h,out int pid);
             if(h!=IntPtr.Zero&&pid!=self&&pid>0)before=h;
         };
@@ -128,15 +137,19 @@ partial class Desktop {
                 if(e.LeftButton!=MouseButtonState.Pressed||e.OriginalSource is TextBox)return;
                 composer.DragMove();Save();
             };
+        Find<Grid>("Composer").SizeChanged+=(s,e)=>{if(e.HeightChanged)Shape();};
+        Find<Border>("Notice").SizeChanged+=(s,e)=>Shape();
+        Find<Border>("Notice").IsVisibleChanged+=(s,e)=>Shape();
         composer.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape&&!(e.OriginalSource is TextBox)){e.Handled=true;Escape();}};
         composer.Closing+=(s,e)=>{if(!quitting){e.Cancel=true;Disappear();}};
         composer.ContextMenu=Menu();
 
-        tray.Icon=System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
-        tray.Text="Freefall";tray.Visible=true;
+        using(var icon=Assembly.GetExecutingAssembly().GetManifestResourceStream("Kuzgun.ico"))
+            tray.Icon=new System.Drawing.Icon(icon,Forms.SystemInformation.SmallIconSize);
+        tray.Text="Kuzgun";tray.Visible=true;
         tray.MouseClick+=(s,e)=>{if(e.Button==Forms.MouseButtons.Left)Toggle();};
         var menu=new Forms.ContextMenuStrip();
-        menu.Items.Add("Freefall’ı aç",null,(s,e)=>Appear());
+        menu.Items.Add("Kuzgun’u aç",null,(s,e)=>Appear());
         menu.Items.Add("Görevi durdur",null,(s,e)=>Stop());
         menu.Items.Add("Çıkış",null,(s,e)=>Quit());
         tray.ContextMenuStrip=menu;
@@ -151,10 +164,56 @@ partial class Desktop {
         bool empty=Draft.Text.Length==0;
         Visible("Hint",empty&&!Running);Visible("Working",empty&&Running);
         Visible("Send",!Running||!empty);Visible("StopGlyph",Running&&empty);
-        Btn("Action").ToolTip=Running&&empty?"Durdur":"Gönder";
+        Btn("Action").ToolTip=Running&&empty?"Durdur (Esc × 2)":"Gönder";
         Btn("Action").IsEnabled=Running||!empty;
         Btn("Mic").IsEnabled=voice&&(child==null||op=="run"||op=="mic");
         Btn("Mic").ToolTip=hands?"Sürekli dinliyor. Kapatmak için dokun":voice?"Basılı tut ve konuş, sürekli dinlemesi için bir kez dokun"+(hotMic?"  ("+micShortcut+")":""):"Bağlam menüsünden bas-konuşu aç";
+        Fit();
+    }
+
+    // The pill is as small as Skydive's and widens to both sides for what it has to show. Its window keeps
+    // its size, so nothing jumps while it grows; beside the pill it is cut away and takes no clicks.
+    const double Small=240, Wide=420, Around=75; // Around: what is not text in it, with both buttons
+    double wide=Small,least;
+    bool acting; // is there something to send or to stop?
+    double Long(string text)=>text.Split('\n').Max(line=>new FormattedText(line,System.Globalization.CultureInfo.CurrentUICulture,
+        FlowDirection.LeftToRight,new Typeface(composer.FontFamily,FontStyles.Normal,FontWeights.Medium,FontStretches.Normal),
+        Draft.FontSize,Brushes.White,1).WidthIncludingTrailingWhitespace);
+    void Fit(){
+        bool act=Running||Draft.Text.Length>0;
+        if(act!=acting){
+            acting=act;
+            var room=Find<Grid>("ActionRoom");
+            Animate(room,FrameworkElement.WidthProperty,act?28:0,170);
+            Animate(room,UIElement.OpacityProperty,act?1:0,act?200:90);
+        }
+        double need=Around+(Draft.Text.Length>0?Long(Draft.Text)+14:Running?Long(Label("WorkTitle").Text)+30:Long(Label("Hint").Text)-20);
+        if(Running)least=need=Math.Max(need,least); // it does not go to and fro with every step
+        need=Math.Ceiling(Math.Max(Small,Math.Min(Wide,need)));
+        Draft.Width=need-Around; // at once: the words must not break while the pill is on its way
+        if(need==wide)return;
+        wide=need;Shape();
+        var grow=new DoubleAnimation(wide,TimeSpan.FromMilliseconds(200)){EasingFunction=Out};
+        grow.Completed+=(s,e)=>Shape();
+        Find<Grid>("Composer").BeginAnimation(FrameworkElement.WidthProperty,grow);
+    }
+    void Show(string where,string words){Label(where).Text=words;Fit();}
+    /// The part of the window that is there for the mouse and the eye: the pill, the notice and their shadows.
+    void Shape(){
+        if(composer.ActualWidth==0)return;
+        var dpi=VisualTreeHelper.GetDpi(composer);
+        var region=CreateRectRgn(0,0,0,0);
+        foreach(var key in new[]{"Composer","Notice"}){
+            var part=Find<FrameworkElement>(key);
+            if(part.Visibility!=Visibility.Visible||part.ActualHeight==0)continue;
+            double half=(key=="Composer"?Math.Max(wide,part.ActualWidth):part.ActualWidth)/2+10,middle=composer.ActualWidth/2;
+            double top=part.TranslatePoint(new Point(),composer).Y;
+            var one=CreateRectRgn((int)((middle-half)*dpi.DpiScaleX),(int)((top-8)*dpi.DpiScaleY),
+                (int)Math.Ceiling((middle+half)*dpi.DpiScaleX),(int)Math.Ceiling((top+part.ActualHeight+13)*dpi.DpiScaleY));
+            CombineRgn(region,region,one,2); // OR
+            DeleteObject(one);
+        }
+        if(SetWindowRgn(handle,region,true)==0)DeleteObject(region); // else it belongs to Windows now
     }
     void Typing(object s,KeyEventArgs e){
         bool shift=(Keyboard.Modifiers&ModifierKeys.Shift)!=0;
@@ -212,7 +271,7 @@ partial class Desktop {
     }
     /// The waiting engine thinks the request through while it is being typed.
     void Think(){
-        if(!sending&&child==null&&spare!=null)Send(spare,new{op="draft",text=Compose(Draft.Text.Trim()),model=Model,front=before.ToInt64()});
+        if(!sending&&child==null&&spare!=null)Send(spare,new{op="draft",text=Compose(Draft.Text.Trim()),model=Model,front=before.ToInt64(),pill=PillAt()});
     }
 
     /// spoken: the words came from this engine's microphone; it runs them too.
@@ -227,15 +286,15 @@ partial class Desktop {
             Say("user",text);
             attending=false; // the request itself lets the task go on
             Draft.Clear();Sweep();
-            Label("WorkTitle").Text="“"+text+"”";
+            Show("WorkTitle","“"+text+"”");
             Yield();
-            Write(new{op="run",text,model=Model,spoken,pace,front=before.ToInt64(),n=++serial});
+            Write(new{op="run",text,model=Model,spoken,pace,front=before.ToInt64(),pill=PillAt(),n=++serial});
             return;
         }
         lastTask=text;overlay.Clear();
         string whole=Compose(text);
         Say("user",text);
-        var request=new{op="run",text=whole,model=Model,spoken,pace,front=before.ToInt64(),n=++serial};
+        var request=new{op="run",text=whole,model=Model,spoken,pace,front=before.ToInt64(),pill=PillAt(),n=++serial};
         sending=true;Draft.Clear();sending=false; // no empty draft: this one is about to be sent
         Sweep();
         if(child!=null)op="run"; // the engine that heard it; before the working view: it reads Running
@@ -247,7 +306,7 @@ partial class Desktop {
     }
     void Sweep(){
         var glow=Find<Border>("Glow");var shift=Find<TranslateTransform>("GlowShift");
-        double half=Math.Max(80,(composer.ActualWidth-60)/2);
+        double half=Math.Max(80,(wide-28)/2);
         Animate(shift,TranslateTransform.XProperty,half,620,-half,new SineEase{EasingMode=EasingMode.EaseInOut});
         var flash=new DoubleAnimationUsingKeyFrames{Duration=TimeSpan.FromMilliseconds(620)};
         flash.KeyFrames.Add(new EasingDoubleKeyFrame(1,KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(160))));
@@ -255,9 +314,11 @@ partial class Desktop {
         glow.BeginAnimation(UIElement.OpacityProperty,flash);
     }
     /// Where the agent cursor rests: just under the composer's left end.
-    Point Dock()=>new Point(composer.Left+34,composer.Top+58);
-    /// Where captions go before the cursor has moved: under the composer.
-    Point Below()=>new Point(composer.Left+composer.ActualWidth/2,composer.Top+composer.ActualHeight-8);
+    Point Dock()=>new Point(composer.Left+(composer.Width-wide)/2+18,composer.Top+54);
+    /// The composer as it is seen, with its notice: captions keep clear of it.
+    /// The pill in screen pixels, for the engine: no screenshot shows it.
+    double[] PillAt(){var p=Pill();var d=VisualTreeHelper.GetDpi(composer);return new[]{p.X*d.DpiScaleX,p.Y*d.DpiScaleY,p.Width*d.DpiScaleX,p.Height*d.DpiScaleY};}
+    Rect Pill()=>new Rect(composer.Left+(composer.Width-wide)/2,composer.Top+10,wide,Math.Max(36,composer.ActualHeight-28));
     /// The last exchanges of the mini chat, so a follow-up keeps its meaning.
     string Context(){
         if(history.Count==0)return "";
@@ -277,10 +338,12 @@ partial class Desktop {
         }
     }
     void SetRunning(bool on,string title=""){
+        least=0;
         if(on){Label("WorkTitle").Text=title;working.Begin(composer,true);}
         else{
             working.Stop(composer);
-            SetWindowLong(handle,ExStyle,GetWindowLong(handle,ExStyle)&~NoActivate);
+            // 0x20: an engine that ended while its click went through the pill (winapps.py, let_through).
+            SetWindowLong(handle,ExStyle,GetWindowLong(handle,ExStyle)&~(NoActivate|0x20));
         }
         Refresh();
     }
@@ -317,7 +380,7 @@ partial class Desktop {
 
     void Say(string who,string text){
         if(string.IsNullOrWhiteSpace(text))return;
-        history.Add((who=="user"?"Kullanıcı: ":"Freefall: ")+text.Trim());
+        history.Add((who=="user"?"Kullanıcı: ":"Kuzgun: ")+text.Trim());
         while(history.Count>8)history.RemoveAt(0);
     }
     void ClearChat(){history.Clear();overlay.Caption.Fade();}
@@ -442,10 +505,10 @@ partial class Desktop {
         menu.Items.Add(hush);
         menu.Items.Add(new Separator());
         add("Gizle",Disappear);
-        add("Freefall’dan çık",Quit);
+        add("Kuzgun’dan çık",Quit);
         return menu;
     }
-    /// What Freefall was asked to keep in mind (memory.py): the user can read and change it.
+    /// What Kuzgun was asked to keep in mind (memory.py): the user can read and change it.
     void OpenMemory(){
         try{
             var file=Path.Combine(Path.GetDirectoryName(prefs),"memory.txt");
@@ -467,11 +530,12 @@ partial class Desktop {
         }
         Refresh();
     }
+    const int Place=2; // a place saved for the wide pill of before does not count for this one
     void Save(){
         Preferences();
         try{
             Directory.CreateDirectory(Path.GetDirectoryName(prefs));
-            File.WriteAllText(prefs,json.Serialize(new{voice,offline,pace,back,ink,opens,planner=modelChoice,name=modelName,left=composer.Left,top=composer.Top}));
+            File.WriteAllText(prefs,json.Serialize(new{voice,offline,pace,back,ink,opens,place=Place,planner=modelChoice,name=modelName,left=composer.Left,top=composer.Top}));
         }catch(Exception){}
     }
     void Load(){
@@ -488,11 +552,11 @@ partial class Desktop {
         Dress();
         var area=SystemParameters.WorkArea;
         double left=d.N("left",double.NaN),top=d.N("top",double.NaN);
-        bool onScreen=!double.IsNaN(left)&&!double.IsNaN(top)&&
-            left>=SystemParameters.VirtualScreenLeft-100&&left<=SystemParameters.VirtualScreenLeft+SystemParameters.VirtualScreenWidth-120&&
+        bool onScreen=d.N("place")==Place&&!double.IsNaN(left)&&!double.IsNaN(top)&&
+            left>=SystemParameters.VirtualScreenLeft-140&&left<=SystemParameters.VirtualScreenLeft+SystemParameters.VirtualScreenWidth-170&&
             top>=SystemParameters.VirtualScreenTop-20&&top<=SystemParameters.VirtualScreenTop+SystemParameters.VirtualScreenHeight-60;
         composer.Left=onScreen?left:area.Left+(area.Width-composer.Width)/2;
-        composer.Top=onScreen?top:area.Top+area.Height*.12;
+        composer.Top=onScreen?top:area.Top+8; // the pill itself 18 below the edge, where Skydive has it
         Preferences();
     }
 
@@ -514,7 +578,7 @@ partial class Desktop {
         if(hands){CloseMic();return;}
         if(micHeld||!voice||(child!=null&&!Running))return;
         micHeld=true;pressed=DateTime.UtcNow;
-        var request=new{op="mic",front=before.ToInt64(),before=Running?"":Compose(Draft.Text==""?"":Draft.Text.Trim()+" "),offline};
+        var request=new{op="mic",front=before.ToInt64(),pill=PillAt(),before=Running?"":Compose(Draft.Text==""?"":Draft.Text.Trim()+" "),offline};
         if(Running){Write(request);return;} // said to the running task
         if(!composer.IsVisible)Appear();
         Start("mic",request);
@@ -548,15 +612,15 @@ partial class Desktop {
     }
     [STAThread] static void Main(){
         using(var mutex=new System.Threading.Mutex(true,@"Local\FreefallDesktopNative",out bool owner)){
-            if(!owner){MessageBox.Show("Freefall zaten açık.");return;}
+            if(!owner){MessageBox.Show("Kuzgun zaten açık.");return;}
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
             app.DispatcherUnhandledException+=(s,e)=>{
                 e.Handled=true;
-                MessageBox.Show(e.Exception.GetBaseException().Message,"Freefall • Hata");
+                MessageBox.Show(e.Exception.GetBaseException().Message,"Kuzgun • Hata");
                 app.Shutdown(1);
             };
             try{new Desktop();app.Run();}
-            catch(Exception ex){MessageBox.Show(ex.GetBaseException().Message,"Freefall");}
+            catch(Exception ex){MessageBox.Show(ex.GetBaseException().Message,"Kuzgun");}
         }
     }
 }

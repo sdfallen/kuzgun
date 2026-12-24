@@ -40,6 +40,9 @@ user32.BringWindowToTop.argtypes = [wintypes.HWND]
 user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
 user32.GetWindow.restype = wintypes.HWND
 user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+user32.WindowFromPoint.argtypes = [wintypes.POINT]
+user32.WindowFromPoint.restype = wintypes.HWND
 user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
 kernel32.GetCurrentThreadId.restype = wintypes.DWORD
 kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
@@ -65,9 +68,11 @@ WS_SYSMENU, WS_THICKFRAME, WS_MINIMIZEBOX = 0x00080000, 0x00040000, 0x00020000
 VK_ESCAPE, KEYEVENTF_KEYUP = 0x1B, 2
 OFFICE = {"excel.exe", "winword.exe", "powerpnt.exe"}
 BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "chromium.exe"}
+WS_EX_TRANSPARENT = 0x20
 WS_EX_TOOLWINDOW = 0x80
 DWMWA_CLOAKED = 14
 SW_RESTORE = 9
+SW_MAXIMIZE = 3
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 SYNCHRONIZE = 0x00100000
 
@@ -128,7 +133,7 @@ _apps_lock = threading.Lock()
 
 
 def _cache_path() -> str:
-    return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Freefall", "startapps.json")
+    return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Kuzgun", "startapps.json")
 
 
 def _read_start_apps() -> list[tuple[str, str]]:
@@ -233,6 +238,9 @@ def _cloaked(hwnd) -> bool:
     return bool(val.value)
 
 
+OURS = "kuzgun.exe"  # the app this engine belongs to
+
+
 def windows() -> list[tuple[int, str, str, int]]:
     """Top-level app windows a user can switch to: (hwnd, title, exe, pid)."""
     out = []
@@ -245,7 +253,7 @@ def windows() -> list[tuple[int, str, str, int]]:
             pid = _pid(hwnd)
             if title and pid != me:
                 exe = _exe(pid)
-                if exe != "freefall.exe":
+                if exe != OURS:
                     out.append((int(hwnd), title, exe, pid))
         return True
 
@@ -345,7 +353,76 @@ def bring_front(hwnd: int, wait_s: float = SWITCH_WAIT_S) -> bool:
     finally:
         if attached:
             user32.AttachThreadInput(mine, theirs, False)
-    return _wait(lambda: same_app(hwnd), wait_s)
+    there = _wait(lambda: same_app(hwnd), wait_s)
+    if there and front != hwnd and _class(hwnd) == "Chrome_WidgetWin_1" and _blank(hwnd):
+        _wake(hwnd)
+    return there
+
+
+THROUGH_S = .4  # how long the pill lets through what Kuzgun presses where it lies
+_through = {"hwnd": 0, "until": 0.0}
+_through_lock = threading.Lock()
+
+
+def let_through(x, y) -> bool:
+    """Kuzgun's own pill is not in the picture the model gets, but it lies above the other windows:
+    what is pressed at its place is let through to the window under it. True when it has just been opened for that."""
+    with _through_lock:
+        until = time.monotonic() + THROUGH_S
+        if hwnd := _through["hwnd"]:
+            left, top, right, bottom = rect(hwnd)
+            if left <= x < right and top <= y < bottom:
+                _through["until"] = until
+            return False
+        hwnd = user32.WindowFromPoint(wintypes.POINT(int(x), int(y)))
+        if not hwnd or _exe(_pid(hwnd)) != OURS:
+            return False
+        user32.SetWindowLongW(hwnd, GWL_EXSTYLE, user32.GetWindowLongW(hwnd, GWL_EXSTYLE) | WS_EX_TRANSPARENT)
+        _through.update(hwnd=hwnd, until=until)
+
+    def close():
+        while True:
+            with _through_lock:
+                if (left := _through["until"] - time.monotonic()) <= 0:
+                    user32.SetWindowLongW(hwnd, GWL_EXSTYLE, user32.GetWindowLongW(hwnd, GWL_EXSTYLE) & ~WS_EX_TRANSPARENT)
+                    _through["hwnd"] = 0
+                    return
+            time.sleep(left)
+    threading.Thread(target=close).start()  # not a daemon: it is closed again also when the engine ends
+    return True
+
+
+def busy(hwnd: int) -> bool:
+    """Is the app behind the window at work, not taking what is sent to it, as while it loads a dialog?"""
+    return not user32.IsWindowEnabled(hwnd) or not user32.SendMessageTimeoutW(hwnd, 0, 0, 0, 2, 60, None)
+
+
+def _blank(hwnd: int) -> bool:
+    """Is the inside of the window one colour, nothing drawn in it?"""
+    import mss
+    x0, y0, x1, y1 = rect(hwnd)
+    wide, high = x1 - x0, y1 - y0
+    # Beside the middle: Chrome's own notes hang from the upper right corner.
+    part = dict(left=x0 + wide // 50, top=y0 + max(130, high // 5), width=wide // 2, height=high // 2)
+    if part["width"] < 50 or part["top"] + part["height"] > y1:
+        return False
+    try:
+        with mss.MSS() as screen:
+            seen = bytes(screen.grab(part).raw)
+    except mss.exception.ScreenShotError:
+        return False
+    return seen == seen[:4] * (len(seen) // 4)
+
+
+def _wake(hwnd: int) -> None:
+    """A Chrome window that was opened behind a full screen one takes itself for unseen and stays white in
+    front too, until its state changes: to and fro at once, without Windows' animation."""
+    still = ctypes.c_int(1)
+    ctypes.windll.dwmapi.DwmSetWindowAttribute(wintypes.HWND(hwnd), 3, ctypes.byref(still), 4)
+    for state in (SW_RESTORE, SW_MAXIMIZE) if user32.IsZoomed(hwnd) else (SW_MAXIMIZE, SW_RESTORE):
+        user32.ShowWindow(hwnd, state)
+    still.value = 0
+    ctypes.windll.dwmapi.DwmSetWindowAttribute(wintypes.HWND(hwnd), 3, ctypes.byref(still), 4)
 
 
 # Where a window goes, in halves of the free screen: from and to, across and down.
@@ -439,7 +516,7 @@ def _new_front(before: set[int], want: str, exe_hint: str):
     if not front or front in before or splash(front):
         return None
     title, exe = _title(front), _exe(_pid(front))
-    if _matches(want, exe_hint, title, exe) or (exe != "freefall.exe" and title):
+    if _matches(want, exe_hint, title, exe) or (exe != OURS and title):
         return front, title
     return None
 
