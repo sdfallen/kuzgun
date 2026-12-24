@@ -18,7 +18,7 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 
 [assembly:AssemblyTitle("Kuzgun")] // how the Task Manager calls it
 [assembly:AssemblyProduct("Kuzgun")]
-[assembly:AssemblyVersion("0.5.1.0")]
+[assembly:AssemblyVersion("0.5.2.0")]
 
 partial class Desktop {
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd,int id,uint flags,uint key);
@@ -472,13 +472,13 @@ partial class Desktop {
         for(int i=0;i<Models.Length;i++){
             int j=i;
             var item=new MenuItem{Header=ModelTitles[i],IsCheckable=true,StaysOpenOnClick=j==Custom};
-            item.Click+=(s,e)=>{if(j==Custom&&modelName=="")return;modelChoice=j;Save();DropSpare();Prewarm();};
+            item.Click+=(s,e)=>{if(j==Custom&&modelName=="")return;modelChoice=j;Save();Switch();};
             models.Items.Add(item);
             if(j==Custom)models.Items.Add(new MenuItem{Header=name,StaysOpenOnClick=true});
         }
         name.TextChanged+=(s,e)=>{
             var text=name.Text.Trim();
-            if(System.Text.RegularExpressions.Regex.IsMatch(text,@"^[a-zA-Z0-9._-]{0,80}$")){modelName=text;if(text!="")modelChoice=Custom;Save();DropSpare();}
+            if(System.Text.RegularExpressions.Regex.IsMatch(text,@"^[a-zA-Z0-9._-]{0,80}$")){modelName=text;if(text!="")modelChoice=Custom;Save();DropSpare();if(child==null)CloseMic();}
         };
         models.SubmenuOpened+=(s,e)=>{
             name.Text=modelName;

@@ -16,6 +16,7 @@ LIMIT_S = 60
 TAIL = SECOND // 5  # kept after the key goes up: people let go on the last syllable
 DEAF_S = 120  # the browser's recognizer is not tried again so soon after it failed
 CHUNK_MS = 30
+OPEN_S = 3.0  # words that stay as they are for so long are said, even if the recognizer never closes the sentence
 GONE_S = 1.0  # no sound at all for this long, not even silence: the microphone is gone
 MUTE_S = 2.0  # nothing but zeros for this long: switched off at the headset; some send zeros on after it, too
 
@@ -44,6 +45,7 @@ def _model():
 class Offline:
     """The small model, used like ear.Session: feed(pcm), then finish() for the words;
     on_text(done, open) as they come. A pause ends an utterance: it moves to `done`."""
+    stuck = False
 
     def __init__(self, on_text=None):
         self.sound, self.on_text = queue.Queue(), on_text
@@ -208,6 +210,14 @@ def recognizer(on_text=None, offline=False, lang="tr-TR"):
     return Offline(on_text)
 
 
+def _restart() -> None:
+    """The browser that listens hangs: the offline model stands in while a new one comes up later."""
+    global _deaf_until
+    import ear
+    ear.ear.close()
+    _deaf_until = time.monotonic() + DEAF_S
+
+
 def _failed(session) -> bool:
     """The browser heard nothing because it could not (no internet, blocked), not because nothing was said."""
     global _deaf_until
@@ -227,17 +237,27 @@ def listen(emit, released: Released, partial, said, offline=False) -> str:
     """Record until the key goes up; the words said. Hands-free: said(text) after
     each sentence, and "" at the end. partial(text): the words so far."""
     told, heard, end, total, lost = 0, [], None, 0, False
+    turn, came = 0, time.monotonic()  # which session is listened to; when its last words came
 
-    def on_text(done, open):
-        nonlocal told
-        if not released.hands:
-            partial(" ".join(f"{done} {open}".split()))
-        elif fresh := done[told:].strip():
-            told = len(done)
-            said(fresh)
-        elif open.strip():
-            partial(open.strip())
-    session = recognizer(on_text, offline)
+    def start(offline):
+        nonlocal turn, told
+        turn, told = turn + 1, 0
+        mine = turn
+
+        def on_text(done, open):
+            nonlocal told, came
+            if mine != turn:  # its words were taken as they were
+                return
+            came = time.monotonic()
+            if not released.hands:
+                partial(" ".join(f"{done} {open}".split()))
+            elif fresh := done[told:].strip():
+                told = len(done)
+                said(fresh)
+            elif open.strip():
+                partial(open.strip())
+        return recognizer(on_text, offline)
+    session = start(offline)
 
     async def collect():
         nonlocal session, told, end, total, lost
@@ -255,15 +275,27 @@ def listen(emit, released: Released, partial, said, offline=False) -> str:
                 lost = False
                 emit("listening")
             total += len(chunk)
-            if released.hands and session.over.is_set():  # it ends by itself after a long silence
+            if released.hands and (session.over.is_set() or session.open.strip() and time.monotonic() - came > OPEN_S):
+                # It ends by itself after a long silence, now and then with a sentence it never closed.
+                rest = f"{session.done[told:]} {session.open}".strip()
                 if session.error:
                     print(f"recognizer: {session.error}", file=sys.stderr, flush=True)
                 if not _failed(session) and session.error and isinstance(session, Offline):
                     raise session.error
-                session, told = recognizer(on_text, offline), 0
+                session.feed(None)
+                session = start(offline)
+                if rest:
+                    said(rest)
+            elif released.hands and session.stuck:
+                print("recognizer: the browser hangs, it is started anew", file=sys.stderr, flush=True)
+                _restart()
+                late, session = session, start(offline)
+                while not late.sound.empty():
+                    if pcm := late.sound.get():
+                        session.feed(pcm)
             elif released.hands and not offline and isinstance(session, Offline) and not session.open and time.monotonic() > _deaf_until:
                 session.feed(None)  # it only stood in for the better one: that is tried again between two sentences
-                session, told = recognizer(on_text), 0
+                session = start(False)
             session.feed(bytes(chunk))
             if released.hands:
                 heard.clear()

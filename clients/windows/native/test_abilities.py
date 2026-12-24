@@ -113,7 +113,7 @@ def test_a_sudoku_read_wrong_is_reported(grid, why):
 
 class Recognizer:
     """Stands in for ear.Session: each chunk is one word, "." ends the sentence."""
-    error = None
+    error, stuck = None, False
 
     def __init__(self, on_text):
         self.on_text, self.done, self.open, self.over = on_text, "", "", threading.Event()
@@ -326,6 +326,80 @@ def test_hands_free_goes_back_to_the_better_recognizer(monkeypatch):
     released.set()
     work.join(3)
     assert [type(m) for m in made] == [Offline, Browser] and not work.is_alive()
+
+
+def test_a_sentence_the_recognizer_never_closes_is_said_once(monkeypatch):
+    import speech
+    Headset(monkeypatch)
+    released, made, said = speech.Released(), [], []
+    released.hands = True
+    monkeypatch.setattr(speech, "OPEN_S", .2)
+
+    class Quiet(Recognizer):
+        feed = lambda self, pcm: self.over.set() if pcm is None else None
+
+    def recognizer(on_text=None, offline=False, lang="tr-TR"):
+        made.append(Quiet(on_text))
+        return made[-1]
+
+    def words(n, done, open):
+        made[n].done, made[n].open = done, open
+        made[n].on_text(done, open)
+    monkeypatch.setattr(speech, "recognizer", recognizer)
+    work = threading.Thread(target=speech.listen, args=(lambda e, **k: None, released, lambda t: None, said.append), daemon=True)
+    work.start()
+    until(lambda: made)
+    words(0, "müziği aç", "")
+    words(0, "müziği aç", " sesi kıs")  # and it stays like this
+    until(lambda: len(made) == 2)
+    words(0, "müziği aç sesi kıs", "")  # too late: it counts already
+    assert made[0].over.is_set()  # nothing of it is left behind
+    made[1].open = "ışığı kapat"
+    made[1].over.set()  # it ends with a sentence that is not closed
+    until(lambda: len(made) == 3)
+    released.set()
+    work.join(3)
+    assert said == ["müziği aç", "sesi kıs", "ışığı kapat"] and not work.is_alive()
+
+
+def test_a_session_that_ended_leaves_no_connection_open():
+    import ear
+    mine = ear.Ear()
+    session = mine.sessions[1] = ear.Session()
+    server = ear.Server(("127.0.0.1", 0), mine._handler())
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    at = f"http://127.0.0.1:{server.server_port}"
+    try:
+        session.feed(b"12")
+        with urllib.request.urlopen(f"{at}/sound?{mine.key}&id=1", timeout=5) as sound:
+            assert sound.read(2) == b"12"
+            urllib.request.urlopen(f"{at}/heard?{mine.key}", b'{"id":1,"end":1}', timeout=5).close()
+            assert sound.read() == b"" and session.over.is_set()  # without this the browser is deaf after six of them
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_browser_that_hangs_is_replaced_and_no_word_is_lost(monkeypatch):
+    import ear
+    import speech
+    Headset(monkeypatch)
+    released, closed, fed = speech.Released(), [], []
+    released.hands = True
+
+    class Offline(Recognizer):
+        feed = lambda self, pcm: fed.append(pcm)
+    monkeypatch.setattr(ear, "STUCK", 5)
+    monkeypatch.setattr(ear.ear, "listen", lambda lang, on_text: ear.Session(on_text))
+    monkeypatch.setattr(ear.ear, "close", lambda: closed.append(1))
+    monkeypatch.setattr(speech, "Offline", Offline)
+    monkeypatch.setattr(speech, "_deaf_until", 0.0)
+    work = threading.Thread(target=speech.listen, args=(lambda e, **k: None, released, lambda t: None, lambda t: None), daemon=True)
+    work.start()
+    until(lambda: len(fed) > 8)
+    released.set()
+    work.join(3)
+    assert closed == [1] and all(fed[:8]) and not work.is_alive()
 
 
 def test_subtitles_keep_whole_sentences_and_the_words(monkeypatch):
@@ -681,6 +755,55 @@ def test_a_page_is_shown_while_it_is_written_kept_and_changed(tmp_path, monkeypa
     assert "x()" not in (tmp_path / "sayac.html").read_text(encoding="utf-8") and "x is not defined" in asks[-1]
 
 
+def test_an_earlier_version_a_song_and_a_page_from_before(tmp_path, monkeypatch):
+    import maker
+    from freefall.commands import parse_line
+    home = tmp_path / "Kuzgun"
+    for name, value in dict(folder=lambda: str(home), TRIAL_S=0, _last=None, PORT=0, pages={}, _server=None).items():
+        monkeypatch.setattr(maker, name, value)
+    song = tmp_path / "new şarkı.wav"
+    song.write_bytes(bytes(range(200)))
+    asks, opened = [], []
+
+    class Model:
+        def __init__(self, *replies):
+            self.replies = list(replies)
+
+        async def stream(self, messages, max_tokens=0):
+            asks.append(messages[1].content)
+            yield self.replies.pop(0)
+
+    def tell(line, *replies):
+        wish = maker.LINE.fullmatch(parse_line(line).args["text"])
+        return asyncio.run(maker.run(wish, "x", Model(*replies), lambda n: None, opened.append))[0]
+    file = home / "lex.html"
+    tell('make "Lex: bir site"', "<!DOCTYPE html><title>Lex</title>\n<p>1</p>\n</html>")
+    first = file.read_text(encoding="utf-8")
+    done = tell(f'change page "{song} çalsın"', "<<<<\n<p>1</p>\n====\n<audio src='new%20%C5%9Fark%C4%B1.wav'></audio>\n>>>>")
+    assert '"new%20%C5%9Fark%C4%B1.wav"' in asks[-1] and '1 "Lex: bir site"' in done and "2 " in done
+    # The browser gets the song, also in parts.
+    at = opened[0].rpartition("/")[0] + "/new%20%C5%9Fark%C4%B1.wav"
+    with urllib.request.urlopen(urllib.request.Request(at, headers={"Range": "bytes=10-19"}), timeout=5) as part:
+        assert part.status == 206 and part.read() == bytes(range(10, 20)) and part.headers["Content-Range"] == "bytes 10-19/200"
+    with urllib.request.urlopen(at, timeout=5) as whole:
+        assert whole.read() == song.read_bytes() and "audio" in whole.headers["Content-Type"]
+    # The earlier one comes back as it was, without the model; a further wish starts from there.
+    before = len(asks)
+    assert "version 1 again" in tell('change page "back to 1"') and file.read_text(encoding="utf-8") == first and len(asks) == before
+    tell('change page "back to 2, then: 3 yaz"', "<<<<\n<title>Lex</title>\n====\n<title>3</title>\n>>>>")
+    assert "<title>3</title>" in (text := file.read_text(encoding="utf-8")) and "audio" in text
+    with pytest.raises(OSError, match="no version 9"):
+        tell('change page "back to 9"')
+    # Kuzgun was started anew.
+    monkeypatch.setattr(maker, "_last", None)
+    monkeypatch.setattr(maker, "pages", {})
+    assert not maker.known(False) and '"lex" (' in maker.known(True) and '5 "3 yaz"' in maker.known(True)
+    title, at = maker.again("Lex.html")
+    assert title == "lex" and "<title>3</title>" in _shown(at) and maker._latest().name == "lex"
+    with pytest.raises(OSError):
+        maker.again("yok")
+
+
 def test_a_changed_piece_must_fit_once():
     import maker
     page = "<html>\n  <b>1</b>\n  <i>1</i>\n</html>\n"
@@ -846,7 +969,7 @@ def test_a_page_goes_on_while_the_user_speaks_and_ends_when_stopped(tmp_path, mo
     assert "<p>2</p>" in (tmp_path / "oyun.html").read_text(encoding="utf-8")
     monkeypatch.setattr(maker, "_making", None)
     asyncio.run(talk(False))
-    assert len(list(tmp_path.iterdir())) == 1  # stopped: nothing half written is kept
+    assert len(list(tmp_path.glob("*.html"))) == 1  # stopped: nothing half written is kept
 
 
 def test_a_wait_tells_whether_anything_changed():

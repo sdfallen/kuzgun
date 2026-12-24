@@ -393,7 +393,9 @@ def parse_line(
     elif due := re.fullmatch(r'remind (?:(off|list)|"(.+)" ((?:in|at|daily) [\d.,:T -]+?)(?: min(?:ute)?s?)?)', s):
         s = f'open "remind {due[1] or due[3] + " " + due[2]}"'
     elif page := re.fullmatch(r'(make|change page):? "(.+)"', s, re.S):
-        s = f'open "{page[1].split()[0]} page {" ".join(page[2].replace(chr(92) + "n", " ").split())}"'
+        # A path first: what follows its backslashes is no line break.
+        said = re.sub(r'(?:\b[A-Za-z]:|~)(?:\\+[^\\/:*?"<>|]+)+', lambda m: re.sub(r"\\+", "/", m[0]), page[2])
+        s = f'open "{page[1].split()[0]} page {" ".join(said.replace(chr(92) + "n", " ").split())}"'
     elif edit := re.fullmatch(r'edit ((?:"[^"]+"[ ,]*)+):? ?([^":].*)', s, re.S):
         paths = re.sub(r"[\\/]+", "/", " | ".join(re.findall(r'"([^"]+)"', edit[1])))
         s = "open " + quote(f"edit {paths} > {edit[2]}")

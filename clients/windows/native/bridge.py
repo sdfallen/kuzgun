@@ -205,7 +205,9 @@ READING = ('Kuzgun can read things for you: the line open "contents of ..." give
 MAKING = ('When the user wants something made that lives on a screen of its own (a game, a tool like a timer or a calculator, a '
           'simulation, an animation, a quiz, a web page, an invitation, a poster, a clock, a chart or a picture of an idea), write one line and '
           'done: make "short name: what it is, what it can do and how it looks, with all the user said". Kuzgun writes it while the user '
-          'watches, opens it in the browser and keeps the file. Ask nothing first and open no editor or site for it, unless the user names '
+          'watches, opens it in the browser and keeps the file. done is shown only when it is ready: say it so ("Siten hazır"), not that it '
+          'is being made. A song or picture of the user\'s own that belongs in it: find it first (open "contents of NAME"), then name its '
+          'whole path in the line; it is put beside the page. Ask nothing first and open no editor or site for it, unless the user names '
           'the program (Paint, Excel, Word, CodePen) or wants something real found. What was made is changed the same way '
           '("rengi mavi olsun", "daha hızlı olsun", "düşman ekle"): change page "what to change, with all the user said".')
 EXPLAINING = ('When the user asks for help with something to be understood or solved (a question or exercise on the screen, a formula, a graph, '
@@ -494,6 +496,9 @@ CONTEXT_END = "Yeni istek: "  # Desktop.Context(): the last chat lines, then the
 MAKES = re.compile(r"\b(oyun|site|web sayfa|uygulama|simulasyon|animasyon|sayac|kronometre|hesap makine|davetiye|afis|poster|quiz|yarisma)\w*"
                    r"(\W+\w+){0,2}\W+(yap|olustur|hazirla|tasarla|kodla|gelistir)\w*|"
                    r"\b(make|build|create|code)\b.*\b(game|app|site|website|timer|simulation|quiz|calculator)\b")
+
+# What may mean a page made before, also one that is no longer open.
+PAGES = re.compile(r"\b(site|sayfa|oyun|web|yaptig|hazirladig|az once|demin|onceki|eski (hali|haline|surum)|geri al|page|game|website)")
 
 
 def asked(task):
@@ -982,6 +987,19 @@ async def run(ticket, prepared, daily=False):
                 emit("step", text="set " + said)
                 await asyncio.to_thread(os.startfile, made)
                 brain.feedback.append(f"Done: {done}.")
+                self.just_read = True
+                res.posted_t, res.injected = self.clock.now(), True
+                return res
+            if asked.startswith("made page "):
+                import maker
+                try:
+                    title, at = await asyncio.to_thread(maker.again, asked[10:])
+                    await asyncio.to_thread(os.startfile, at)
+                except OSError as exc:
+                    res.error = f"not opened: {exc}. {SOFT}"
+                    return res
+                emit("step", text=f'open "{title}"')
+                brain.feedback.append(f'Done: the page "{title}" you made is open in the browser.')
                 self.just_read = True
                 res.posted_t, res.injected = self.clock.now(), True
                 return res
@@ -1643,9 +1661,10 @@ async def run(ticket, prepared, daily=False):
     if POINTS.search(winapps.fold(asked(task))):
         brain.hints.append(POINTING)
     brain.draw_budget = DrawBudget(per_turn=90, per_window=180, max_kept=40)
-    if "maker" in sys.modules and (made := sys.modules["maker"].shown()):
-        brain.hints.append(f'The page "{made}" open in the browser was made by you. A wish about it, its looks or what it does, is '
-                           'one line: change page "what to change", never make.')
+    if "maker" in sys.modules or PAGES.search(said):
+        import maker
+        if made := maker.known(bool(PAGES.search(said))):
+            brain.hints.append(made)
     # A near-live feed: the brain sees an action's effect within a fifth of a second.
     capture = Capturer(make_backend(), display, clock, ring, fps=FPS, max_edge=1280, gate=ChangeGate(local=True),
                        on_capture_lost=lambda: stop.trigger("Görüntü kaybedildi."))
@@ -1850,8 +1869,8 @@ class Engine:
 
     async def on_stop(self, msg):
         self.quiet()
-        if self.released:
-            self.released.cancelled = True
+        if self.released and not (self.released.hands and self.ticket and not self.ticket.over and not self.ticket.drafting):
+            self.released.cancelled = True  # hands-free, only the task is stopped: the microphone has its own button
             self.released.set()
         if self.ticket and not self.ticket.over:
             self.ticket.drop() if self.ticket.drafting else self.ticket.stop.trigger("Durduruldu.")

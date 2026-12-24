@@ -75,8 +75,37 @@ partial class Desktop {
         return frames;
     }
     public void EndTest(){Quit();}
+    /// Smoke.exe mic: hands-free listening through a change of model and a stopped task. It opens the microphone.
+    async Task Hearing(){
+        Func<string,Task> heard=async what=>{
+            await Until(()=>Label("Hint").Text=="Dinleniyor…"&&child==null&&spare!=null);
+            Require(hands&&Find<FrameworkElement>("Wave").IsVisible,what);
+            Label("Hint").Text="-";
+        };
+        modelChoice=Demo;Switch();
+        StartMic();ReleaseMic();
+        Require(hands,"a tap");
+        Label("Hint").Text="-";await heard("the engine listens");
+        int first=spare.Id;
+        modelChoice=0;Switch();
+        await heard("another model: its engine listens now");
+        Require(spare.Id!=first,"it is another engine");first=spare.Id;
+        modelChoice=Demo;Switch();
+        await heard("and back");
+        Draft.Text="Merhaba, ekranda ne var?";Submit();
+        Require(Running,"a task");
+        modelChoice=0;Switch(); // while the task runs: the engine that hears is ended with it
+        Label("Hint").Text="-";
+        await heard("the model changed during a task");
+        Draft.Text="Merhaba";Submit();await Task.Delay(300);Stop();
+        await Until(()=>child==null);await Task.Delay(800); // the engine tells it when its microphone closes
+        Require(hands&&Find<FrameworkElement>("Wave").IsVisible,"a stopped task leaves the microphone open");
+        CloseMic();
+        Require(!hands&&!Find<FrameworkElement>("Wave").IsVisible,"a second tap closes it");
+    }
     public async Task SmokeTest(string[] args){
         await Task.Delay(700);
+        if(args.Contains("mic")){await Hearing();return;}
         Require(composer.IsVisible&&Find<FrameworkElement>("Hint").IsVisible&&!Btn("Action").IsEnabled,"empty composer");
         Shot("composer");
         Console.WriteLine("working set (MiB) "+Process.GetCurrentProcess().WorkingSet64/1048576);
@@ -119,7 +148,7 @@ partial class Desktop {
             &&Log.Plain("12.5 cmd 1.1  click 519 243")=="12.5 cmd 1.1  click 519 243","the log leaves out what was typed");
         var log=Path.GetFullPath("log-copy.txt");Log.Copy(log);
         var written=File.ReadAllText(log);
-        Require(written.Contains("=== Kuzgun 0.5.1 açıldı. Windows")&&written.Contains("bildirim: Claude oturumu doğrulandı.")&&written.Contains(" kapandı, kod "),"the log keeps what happened");
+        Require(written.Contains("=== Kuzgun 0.5.2 açıldı. Windows")&&written.Contains("bildirim: Claude oturumu doğrulandı.")&&written.Contains(" kapandı, kod "),"the log keeps what happened");
         Require(composer.ContextMenu.Items.OfType<MenuItem>().Any(m=>(string)m.Header==LogTitle)&&tray.ContextMenuStrip.Items.Cast<System.Windows.Forms.ToolStripItem>().Any(m=>m.Text==LogTitle),"the log is in both menus");
 
         Console.WriteLine("render tier "+(RenderCapability.Tier>>16));

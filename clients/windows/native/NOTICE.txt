@@ -1,4 +1,4 @@
-Kuzgun 0.5.1 • Windows
+Kuzgun 0.5.2 • Windows
 Built on Freefall 0.3.0, Freefall contributors, MIT. See Freefall-LICENSE.txt.
 Python 3.13.17 and included libraries retain their licenses in engine.
 Vosk API 0.3.45 and vosk-model-small-tr-0.3, Alpha Cephei, Apache License 2.0.

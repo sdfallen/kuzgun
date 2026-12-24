@@ -1,7 +1,7 @@
 [Setup]
 AppId=FreefallNativeWindows
 AppName=Kuzgun
-AppVersion=0.5.1
+AppVersion=0.5.2
 AppPublisher=Kuzgun (local Windows build)
 DefaultDirName={localappdata}\Programs\FreefallNative
 PrivilegesRequired=lowest

@@ -11,6 +11,7 @@ import os
 import queue
 import secrets
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -21,6 +22,7 @@ RATE = 16000
 START_S = 6  # a browser that has not come up by then is not going to
 FINISH_S = 2.5  # for the last words, after the sound has ended
 IDLE_S = 600
+STUCK = 400  # pieces of sound (12 s) the browser has not fetched: it hangs or is gone
 PROFILE = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Freefall" / "ear"
 PAGE = """<!doctype html><meta charset=utf-8><title>Kuzgun</title><script>
 const key=location.search,post=o=>fetch('/heard'+key,{method:'POST',body:JSON.stringify(o)});
@@ -61,7 +63,7 @@ async function session(id,lang,to){
   const sound=(await fetch('/sound'+key+'&id='+id)).body.getReader();
   for(;;){
     const {done,value}=await sound.read();
-    if(done||over)break;
+    if(done||over){sound.cancel();break} // the browser keeps six connections to one place: none may be left open
     const a=new Uint8Array(rest.length+value.length);a.set(rest);a.set(value,rest.length);
     const n=a.length&~1,p=new Int16Array(a.buffer.slice(0,n));rest=a.slice(n);
     if(!p.length)continue;
@@ -78,6 +80,15 @@ async function session(id,lang,to){
 
 class Deaf(RuntimeError):
     """The browser's recognizer cannot be used now."""
+
+
+class Server(http.server.ThreadingHTTPServer):
+    """For a page on this PC. A connection the browser drops is nothing to report."""
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], OSError):
+            super().handle_error(request, client_address)
 
 
 def browser() -> str | None:
@@ -104,6 +115,10 @@ class Session:
     @property
     def text(self) -> str:
         return " ".join(f"{self.done} {self.open}".split())
+
+    @property
+    def stuck(self) -> bool:
+        return self.sound.qsize() > STUCK
 
     def feed(self, pcm: bytes) -> None:
         self.sound.put(pcm)
@@ -151,10 +166,10 @@ class Ear:
             if not exe:
                 raise Deaf("no Chrome or Edge on this PC")
             if self.server is None:
-                self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
-                self.server.daemon_threads = True
+                self.server = Server(("127.0.0.1", 0), self._handler())
                 threading.Thread(target=self.server.serve_forever, daemon=True).start()
             self.ready.clear()
+            self._forget()
             PROFILE.mkdir(parents=True, exist_ok=True)
             (PROFILE / "DevToolsActivePort").unlink(missing_ok=True)
             self.process = subprocess.Popen(
@@ -195,9 +210,23 @@ class Ear:
         self.waiting.put(dict(id=self.count, lang=lang, to=to))
         return session
 
+    @staticmethod
+    def _end(session) -> None:
+        session.over.set()
+        session.sound.put(None)  # whoever waits for more of its sound goes on
+
     def close(self) -> None:
         if self.alive:
             self.process.terminate()
+            self.process.wait(5)
+        self._forget()
+
+    def _forget(self) -> None:
+        """The browser that had these sessions is gone."""
+        self.waiting, sessions, self.sessions = queue.Queue(), self.sessions, {}
+        for session in list(sessions.values()):
+            session.error = session.error or "aborted"
+            self._end(session)
 
     def _handler(ear):
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -259,8 +288,8 @@ class Ear:
                 elif told.get("error"):
                     session.error = told["error"]
                 elif told.get("end"):
-                    session.over.set()
                     ear.sessions.pop(told["id"], None)
+                    ear._end(session)
         return Handler
 
 

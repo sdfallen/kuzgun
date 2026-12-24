@@ -74,7 +74,7 @@ partial class Desktop {
             p.WaitForExit();
             Log.Write("motor "+id+" kapandı, kod "+p.ExitCode);
             composer.Dispatcher.BeginInvoke(new Action(()=>{
-                if(spare==p){spare=null;p.Dispose();}
+                if(spare==p){spare=null;p.Dispose();if(child==null)CloseMic();} // the microphone was there
                 else Finish(p);
             }),DispatcherPriority.Background);
         });
@@ -89,6 +89,13 @@ partial class Desktop {
     /// The composer opened or typing began: the waiting engine gets its model
     /// and the user's window ready, so Enter costs only the reply itself.
     void Look(){if(spare!=null)Send(spare,new{op="look",front=before.ToInt64(),voice=voice&&!offline});}
+    /// Another model was picked: its engine takes over, also the listening.
+    void Switch(){DropSpare();Prewarm();if(child==null)Relisten();}
+    void Relisten(){
+        if(!hands||spare==null)return;
+        Send(spare,new{op="mic",front=before.ToInt64(),pill=PillAt(),before=Compose(""),offline});
+        Send(spare,new{op="hands"});
+    }
     void DropSpare(){
         var old=spare;spare=null;
         try{if(old!=null&&!old.HasExited)old.Kill();}catch(Exception){}
@@ -119,11 +126,12 @@ partial class Desktop {
     void Idle(){
         var p=child;
         if(p==null)return;
-        bool run=Over();
-        if(quitting||spare!=null||spareModel!=Model){try{p.Kill();}catch(InvalidOperationException){}} // another model was picked
+        bool run=Over(),other=spare!=null||spareModel!=Model; // another model was picked
+        if(quitting||other){try{p.Kill();}catch(InvalidOperationException){}}
         else spare=p;
         if(quitting){Shutdown();return;}
         Back(run);
+        if(other)Relisten();
     }
     /// The engine's process ended: the setup and account checks do, a task's only when it failed.
     void Finish(Process p){

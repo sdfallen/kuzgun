@@ -1,6 +1,7 @@
 """Builds what the user describes as one web page while they watch: a game, a tool, a
 simulation, a drawing, an invitation, a chart. Each is one HTML file in Documents\\Kuzgun
-that needs nothing else, and is changed later by a sentence.
+that needs nothing but the user's own songs and pictures beside it, and is changed later by
+a sentence. Every version of it is kept, so that one can be brought back.
 
 The browser gets the page from here as the model writes it: the code runs down a panel
 beside the picture that grows with it. When it is finished the page tries itself, and what
@@ -10,16 +11,24 @@ from __future__ import annotations
 
 import contextlib
 import http.server
+import json
+import mimetypes
 import os
 import re
+import shutil
 import threading
 import time
 import urllib.parse
 
+import ear
 import winapps
 
 # As parse_line writes it.
 LINE = re.compile(r"(make|change) page (.+)", re.I | re.S)
+BACK = re.compile(r"back to (?:version )?(\d+)\b[\s.,;:]*(?:(?:and|then)\b[\s,:]*)*", re.I)
+MEDIA = r"\.(?:wav|mp3|ogg|m4a|flac|aac|png|jpe?g|gif|webp|svg|mp4|webm)"
+NAMED = re.compile(r"(?:\b[A-Za-z]:|~)[\\/][^\"<>|?*\n]*?" + MEDIA + r"\b", re.I)  # a file of the user's own in a wish
+VERSIONS = "Önceki sürümler"
 TRIAL_S = 1.6  # a page shows its mistakes in the first moments, or not by itself
 LONGEST_S = 150
 KEPT_S = 240
@@ -27,7 +36,7 @@ PORT = 47811
 PROMPT = """You make and change web pages that are one HTML file each: whatever the user describes, whether a game, a tool, a simulation, a drawing, an invitation or a chart.
 
 Asked to MAKE one, reply with the file and nothing else, from <!DOCTYPE html> to </html>: no word before or after it, no code fence.
-- It works alone: all CSS and JavaScript inside, no libraries, no files, fonts or pictures from elsewhere. Draw with canvas, SVG and CSS; sounds with WebAudio, started by the first click or key.
+- It works alone: all CSS and JavaScript inside, no libraries, no files, fonts or pictures from elsewhere; only the user's own files, when the request lists them, by exactly the addresses given there (a song: an <audio loop> started by the first click). Draw with canvas, SVG and CSS; sounds with WebAudio, started by the first click or key.
 - In this order: <meta charset>, <title>, <style>, what is to be seen, then one <script> last. The user watches the page appear while you write.
 - It runs in Chrome in a window of 1366x650 and fits it without scrolling when it is a game, a tool or a picture; it follows the window's size.
 - All words in the user's language.
@@ -42,7 +51,7 @@ lines exactly as they are in the file, enough of them to be found only once
 ====
 the lines that take their place
 >>>>
-Nothing before, between or after them. As few and as small as the change needs; everything else stays as it is. All CSS and JavaScript stay inside the file, nothing is loaded from elsewhere. When most of the file has to change, reply with the whole new file instead, from <!DOCTYPE html> to </html>."""
+Nothing before, between or after them. As few and as small as the change needs; everything else stays as it is. All CSS and JavaScript stay inside the file, nothing is loaded from elsewhere but the user's own files the request lists, by the addresses given there. When most of the file has to change, reply with the whole new file instead, from <!DOCTYPE html> to </html>."""
 PIECE = re.compile(r"<<<<+[^\n]*\n(.*?)\n?====+[^\n]*\n(.*?)\n?>>>>+", re.S)
 # Beside the finished page, not in its file: it loads itself again after a change and tells what breaks.
 WATCH = """<script>(()=>{const tell=m=>navigator.sendBeacon("/broken?NAME",String(m).slice(0,400));
@@ -121,12 +130,42 @@ class _Serve(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
         self.wfile.flush()
 
+    def _file(self, path: str) -> None:
+        """A song or a picture of the user's; the browser asks for a song in parts."""
+        size, part = os.path.getsize(path), re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
+        start, end = 0, size - 1
+        if part and part[1]:
+            start, end = int(part[1]), min(int(part[2] or end), end)
+        elif part and part[2]:
+            start = max(size - int(part[2]), 0)
+        if start > end:
+            self.send_error(416)
+            return
+        self.send_response(206 if part else 200)
+        self.send_header("Content-Type", mimetypes.guess_type(path)[0] or "application/octet-stream")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        if part:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        with open(path, "rb") as f:
+            f.seek(start)
+            left = end - start + 1
+            while left and (piece := f.read(min(left, 1 << 16))):
+                self.wfile.write(piece)
+                left -= len(piece)
+
     def do_GET(self):
         at = urllib.parse.urlsplit(self.path)
         name = urllib.parse.unquote(at.path.strip("/"))
         page = _find(urllib.parse.unquote(at.query) if name == "changed" else name)
         if not page:
-            self.send_error(404)
+            path = os.path.join(folder(), os.path.basename(name))
+            if re.search(MEDIA + "$", name, re.I) and os.path.isfile(path):
+                with contextlib.suppress(OSError):
+                    self._file(path)
+            else:
+                self.send_error(404)
             return
         with contextlib.suppress(OSError):  # the tab was closed
             if name == "changed":
@@ -167,9 +206,8 @@ class _Serve(http.server.BaseHTTPRequestHandler):
         pass
 
 
-class _Server(http.server.ThreadingHTTPServer):
+class _Server(ear.Server):
     allow_reuse_address = False  # on Windows two engines would share the port
-    daemon_threads = True
 
 
 def _origin() -> str:
@@ -203,23 +241,89 @@ def _slug(title: str) -> str:
     return "-".join(re.findall(r"[a-z0-9]+", winapps.fold(title)))[:48].strip("-") or "sayfa"
 
 
-def _latest() -> Page | None:
-    """The page made last, also before Kuzgun was started anew."""
-    if _last:
-        return _last
+def _kept() -> list[tuple[str, float]]:
+    """The pages there are and when they were last changed, the newest first."""
     with contextlib.suppress(OSError):
-        files = [e for e in os.scandir(folder()) if e.name.lower().endswith(".html")]
-        if files:
-            newest = max(files, key=lambda e: e.stat().st_mtime)
-            text = open(newest.path, encoding="utf-8").read()
-            name = os.path.splitext(newest.name)[0]
-            return Page(name, name, newest.path, text, True)
-    return None
+        return sorted(((e.name[:-5], e.stat().st_mtime) for e in os.scandir(folder()) if e.name.lower().endswith(".html")), key=lambda p: -p[1])
+    return []
 
 
-def shown() -> str:
-    """The title of the page made last, while the browser has it open."""
-    return _last.title if _last and _last.tabs else ""
+def _latest() -> Page | None:
+    """The page made or opened last, also before Kuzgun was started anew."""
+    return _last or next((page for name, _ in _kept() if (page := _find(name))), None)
+
+
+def known(asked_about: bool) -> str:
+    """What the planner is told of the pages made so far. `asked_about`: the request may mean one that is not open."""
+    is_open = bool(_last and _last.tabs)
+    page = _latest() if is_open or asked_about else None
+    if not page:
+        return ""
+    told = (f'The page "{page.title}"{" open in the browser" if is_open else ""} was made by you. A wish about it, its looks or what it does, is '
+            'one line: change page "what to change", never make.' + _versions_told(page))
+    if asked_about:
+        names = ", ".join(f'"{name}" ({time.strftime("%d.%m. %H:%M", time.localtime(at))})' for name, at in _kept()[:6])
+        told += (f' All pages you made, the newest first: {names}. To show one again: open "made page NAME"; '
+                 "a change then means that one.")
+    return told
+
+
+def again(name: str) -> tuple[str, str]:
+    """A page made before: its title and address. It is the one that is changed next."""
+    global _last
+    name = re.sub(r"(?i)\.html$", "", name.strip(' "'))
+    names = [n for n, _ in _kept()]
+    page = _find(name if name in names else next((n for n in names if _slug(n) == _slug(name)), ""))
+    if not page:
+        raise OSError(f'no page "{name}" was made')
+    _last = page
+    return page.title, _address(page)
+
+
+def _wishes(page: Page) -> tuple[str, list[str]]:
+    """Where its versions lie (with .1.html, .2.html and so on), and the wish each came from."""
+    base = os.path.join(folder(), VERSIONS, page.name)
+    with contextlib.suppress(OSError, ValueError), open(base + ".json", encoding="utf-8") as f:
+        return base, json.load(f)
+    return base, []
+
+
+def _remember(page: Page, wish: str) -> None:
+    """The page as it is now becomes its newest version, unless it is that already."""
+    base, wishes = _wishes(page)
+    with contextlib.suppress(OSError), open(f"{base}.{len(wishes)}.html", encoding="utf-8") as f:
+        if f.read() == page.text:
+            return
+    os.makedirs(os.path.dirname(base), exist_ok=True)
+    with open(f"{base}.{len(wishes) + 1}.html", "w", encoding="utf-8", newline="\n") as out:
+        out.write(page.text)
+    with open(base + ".new", "w", encoding="utf-8") as out:
+        json.dump([*wishes, wish[:200]], out, ensure_ascii=False)
+    os.replace(base + ".new", base + ".json")
+
+
+def _versions_told(page: Page) -> str:
+    wishes = _wishes(page)[1]
+    if len(wishes) < 2:
+        return ""
+    told = ", ".join(f'{n} "{wish[:90]}"' for n, wish in list(enumerate(wishes, 1))[-8:])
+    return (f" Its versions, by the wish each came from: {told}; the last is what it is now. When the user wants an earlier one back, "
+            'bring it back exactly, do not have it written again: change page "back to NUMBER"; further wishes in the same line after it.')
+
+
+def _bring(text: str) -> list[str]:
+    """The user's own files named in `text`, copied beside the pages; their addresses there."""
+    import files
+    names = []
+    for path in dict.fromkeys(NAMED.findall(text)):
+        path = files._place(path)
+        if os.path.isfile(path):
+            target = os.path.join(folder(), os.path.basename(path))
+            if not os.path.exists(target) or os.path.getsize(target) != os.path.getsize(path):
+                target = files._free(target)
+                shutil.copy2(path, target)
+            names.append(urllib.parse.quote(os.path.basename(target)))
+    return names
 
 
 def _bare(text: str) -> str:
@@ -327,7 +431,26 @@ async def _run(line: re.Match, request: str, provider, step, show) -> tuple[str,
     began, page = time.monotonic(), None if new else _latest()
     if not new and not page:
         raise OSError("no page has been made yet: use make")
+    await asyncio.to_thread(os.makedirs, folder(), exist_ok=True)
+    if not new:
+        await asyncio.to_thread(_remember, page, "as it was")
+        if back := BACK.match(what):
+            base, wishes = _wishes(page)
+            try:
+                with open(f"{base}.{int(back[1])}.html", encoding="utf-8") as f:
+                    page.put(f.read())
+            except OSError:
+                raise OSError(f"it has no version {back[1]}." + _versions_told(page)) from None
+            pages.setdefault(page.name, page)
+            _last = page
+            await asyncio.to_thread(_save, page)
+            await asyncio.to_thread(_remember, page, f"back to {back[1]}: {wishes[int(back[1]) - 1]}")
+            if not (what := what[back.end():].strip()):
+                await asyncio.to_thread(show, None if page.tabs else _address(page))
+                return f'the page "{page.title}" is version {back[1]} again, exactly as it was.', page.title
     ask = f"{'MAKE' if new else 'CHANGE'}: {what}\nThe user's own words: {request}"
+    if own := await asyncio.to_thread(_bring, f"{what}\n{request}"):
+        ask += "\nThe user's own files for it lie beside the page, at these addresses: " + ", ".join(f'"{name}"' for name in own)
     told = 0.0
 
     def tell(_):
@@ -339,7 +462,6 @@ async def _run(line: re.Match, request: str, provider, step, show) -> tuple[str,
     async with asyncio.timeout(LONGEST_S):
         if new:
             title = re.split(r"\s*[:|\n]\s*", what)[0][:60].strip(" \"'") or "Sayfa"
-            await asyncio.to_thread(os.makedirs, folder(), exist_ok=True)
             import files
             path = files._free(os.path.join(folder(), _slug(title) + ".html"))
             page = Page(os.path.splitext(os.path.basename(path))[0], title, path)
@@ -377,9 +499,10 @@ async def _run(line: re.Match, request: str, provider, step, show) -> tuple[str,
             with contextlib.suppress(OSError):
                 await _change(page, provider, f"CHANGE: the page reports these errors when it is opened, mend them: {wrong}", tell)
                 await asyncio.to_thread(_save, page)
+        await asyncio.to_thread(_remember, page, what)
     lines = page.text.count("\n") + 1
     return (f'the page "{page.title}" is open in the browser and kept as "{page.path}" ({lines} lines, '
-            f'{time.monotonic() - began:.0f} s). To change it later: change page "what to change"'), page.title
+            f'{time.monotonic() - began:.0f} s). To change it later: change page "what to change".{_versions_told(page)}'), page.title
 
 
 async def _change(page: Page, provider, ask: str, tell) -> None:
