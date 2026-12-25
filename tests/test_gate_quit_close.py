@@ -145,6 +145,22 @@ def test_a_reported_close_still_asks_with_confirmations_off(monkeypatch, platfor
     assert asked and asked[0][0] == line
 
 
+def test_the_session_answers_a_close_itself_with_confirmations_off(monkeypatch):
+    """The gate still names the close, but Kuzgun puts no question to the user:
+    the session says yes, and the app that closes offers to save by itself."""
+    as_brain_host(monkeypatch, "macos")
+    s = Session(Config(decider="fake"))
+    try:
+        s.confirmations = False
+        s.platform = "macos"
+        w = WireGate(s, FakeDecider({"risk": 0}))
+        s.request = None  # a question to the client would fail here
+        verdict = asyncio.run(w.assess(parse_line("press cmd+q")))
+        assert asyncio.run(w.ask(parse_line("press cmd+q"), verdict)) is True
+    finally:
+        s.tasks.close()
+
+
 @pytest.mark.parametrize(
     "platform, lines",
     [

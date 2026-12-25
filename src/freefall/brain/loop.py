@@ -217,6 +217,7 @@ class BrainConfig:
     # refused here with feedback, and the rest of that turn is skipped: its
     # typing would land in the target app instead.
     background: bool = False
+    opens_in_front: bool = False  # the client brings an app it opens forward (`open.front`)
     # The longest a run waits while the client holds screen frames (it
     # cannot hide a password field, or Accessibility is off) before it stops
     # and names the cause.
@@ -1515,7 +1516,7 @@ class Brain:
                 self._opened = None
             else:
                 self._opened = res.opened_app or cmd.args["text"]
-            if self.cfg.background and res.opened_kind == "app":
+            if self.cfg.background and not self.cfg.opens_in_front and res.opened_kind == "app":
                 # Background never brings an app forward, so the next
                 # screenshot still shows the old app in front. Without this a
                 # model opened the app again and again ("switch to safari"

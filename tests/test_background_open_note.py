@@ -50,7 +50,7 @@ async def send(ws, kind, **data):
     await ws.send(json.dumps(dict(type=kind, data=data)))
 
 
-async def run(mode, observed, monkeypatch):
+async def run(mode, observed, monkeypatch, capabilities=()):
     """One task: the model opens Safari, then says done. The client answers
     the open with `observed`. Returns what the model was told each turn."""
     as_brain_host(monkeypatch, "macos")
@@ -78,6 +78,7 @@ async def run(mode, observed, monkeypatch):
                 mode=mode,
                 modes=["dry-run", "background", "drive"],
                 drive_consent=True,
+                capabilities=list(capabilities),
                 **owner_fields(),
                 displays=[dict(id=7, width_pt=64, height_pt=48, scale=2, origin=[0, 0])],
             )
@@ -129,3 +130,10 @@ def test_background_open_says_the_app_stays_behind_and_keys_go_to_it(monkeypatch
 def test_no_note_when_the_open_does_not_leave_an_app_behind(monkeypatch, mode, observed):
     told = asyncio.run(run(mode, observed, monkeypatch))
     assert not any(NOTE in t for t in told)
+
+
+def test_a_client_that_opens_in_front_is_not_told_the_app_stays_behind(monkeypatch):
+    """Kuzgun's Mac app brings what it opens forward, so the model hears that."""
+    told = asyncio.run(run("background", {"via": "workspace", "open": "app"}, monkeypatch, ["open.front"]))
+    assert not any(NOTE in t for t in told)
+    assert "An app you open comes to the front" in told[0] and "stays behind" not in told[0]

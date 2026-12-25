@@ -155,7 +155,11 @@ public final class BuddyModel: ObservableObject {
     /// A few plain words on the pill: 40 characters at most, never cut mid-word.
     public func showError(_ text: String) { set(state: .error, text: CompanionNotice.fit(text)) }
 
-    public func say(_ text: String) { bubble = Bubble(text: text, style: .say, start: Self.now) }
+    /// Off when the app shows what is said in a place of its own.
+    public var showsWords = true
+    public func say(_ text: String) {
+        if showsWords { bubble = Bubble(text: text, style: .say, start: Self.now) }
+    }
     public func transcript(_ text: String) { bubble = Bubble(text: text, style: .transcript, start: Self.now) }
 
     /// Who answered the confirmation pill; logged with every approval.

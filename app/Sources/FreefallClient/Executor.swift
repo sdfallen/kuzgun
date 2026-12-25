@@ -705,6 +705,9 @@ public final class Executor {
         return ApplicationNames.installed(name)
     }
 
+    /// Bring what `open` opens forward in Background too (`SessionConfig.opensInFront`).
+    public var opensInFront = false
+
     /// Opens the app (NSWorkspace) or the folder (in Finder). `activate`:
     /// bring it forward (drive); background opens without taking focus.
     /// Returns an error string or nil. Replaceable in tests.
@@ -800,8 +803,8 @@ public final class Executor {
             return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["open": kind])
         }
         let t = clock.now()
-        if let err = performOpen(target, mode == .drive) { return fail(err) }
-        // Background opens without bringing the app forward, so nothing says
+        if let err = performOpen(target, mode == .drive || opensInFront) { return fail(err) }
+        // Background may open without bringing the app forward, so nothing says
         // where the next keys go: a `press cmd+l` straight after `open
         // "Safari"` came back as no_target_app, or went to the app used before.
         // The app just opened is now the one that receives pointless commands

@@ -166,6 +166,10 @@ class WireGate(SafetyGate):
         return super().mouse_held(set(held) | self.reported_held())
 
     async def ask(self, cmd, verdict):
+        if not self.confirmations:
+            # Kuzgun asks nothing. Only quit and close shortcuts still come
+            # here then; the app that closes offers to save by itself.
+            return True
         s = self.s
         key = uuid.uuid4().hex
         await s.label("Waiting for you")

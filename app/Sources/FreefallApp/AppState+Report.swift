@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import FreefallClient
 import FreefallCore
 
@@ -45,6 +45,25 @@ extension AppState {
 
     func copyReport() {
         answerNote = pasteboard.write(diagnosticReport()) ? "Report copied" : "Could not copy"
+    }
+
+    /// The same report as a file to send, saved where the user says.
+    func saveReport(now: Date = Date()) {
+        let stamp = DateFormatter()
+        stamp.locale = Locale(identifier: "en_US_POSIX")
+        stamp.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let panel = NSSavePanel()
+        panel.title = "Kuzgun günlüğü"
+        panel.nameFieldStringValue = "Kuzgun-log \(stamp.string(from: now)).txt"
+        panel.directoryURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try diagnosticReport().write(to: url, atomically: true, encoding: .utf8)
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } catch {
+            showProblem("Günlük kaydedilemedi: \(error.localizedDescription)")
+        }
     }
 
     static func macModel() -> String {

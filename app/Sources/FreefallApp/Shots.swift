@@ -47,6 +47,15 @@ enum Shots {
             w.isOpaque = false
             w.backgroundColor = .clear
             w.contentView = host
+        case "pill", "pill-working":
+            state.label = name == "pill" ? .idle : .working
+            let said = name == "pill" ? "İşte bu kadar. Ekranda üç program açık: Safari, Notlar ve Finder. Hangisine geçeyim?" : nil
+            let host = NSHostingView(rootView: PillView(state: state, said: said))
+            w = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.borderless], backing: .buffered, defer: false)
+            w.isOpaque = false
+            w.backgroundColor = .clear
+            w.appearance = NSAppearance(named: .darkAqua)
+            w.contentView = host
         case _ where name == "onboarding" || name.hasPrefix("onboarding-"):
             // onboarding (agent), onboarding-share, -permissions, -voice, -practice (old names still work)
             let step = OnboardingRender.step(named: String(name.dropFirst("onboarding".count).drop { $0 == "-" }))

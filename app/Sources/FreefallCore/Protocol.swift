@@ -113,11 +113,11 @@ public struct SessionCreate: Codable, Equatable, Sendable {
     public var target_app: String?
     /// "screen" (whole display) or "app" (Private mode: only target_app's windows).
     public var capture: String?
-    /// false: the user turned confirmations off; the brain asks only before
-    /// quitting an app or closing a window or tab.
+    /// false: the user turned confirmations off; the brain asks nothing.
     public var confirmations: Bool?
     /// Optional features this client implements: "ax.query", "live", "voice.out",
-    /// "draw" (shapes, ink and the answer card), "draw.visible" (drawings are in the frames).
+    /// "draw" (shapes, ink and the answer card), "draw.visible" (drawings are in the frames),
+    /// "open.front" (what `open` opens comes to the front in Background too).
     public var capabilities: [String]?
 
     public init(client: String = Freefall.clientName, displays: [DisplayInfo], mode: InputMode, inputBackend: String, targetApp: String? = nil,
