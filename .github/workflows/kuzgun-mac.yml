@@ -34,7 +34,7 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p shots .scratch/ui
-          app/.build/debug/FreefallApp --render-onboarding shots || true
+          sips -s format png app/Resources/AppIcon.icns --out shots/icon.png || true
           app/scripts/ui-shots.sh all || true
           cp .scratch/ui/*.png shots/ 2>/dev/null || true
           ls -l shots
@@ -47,6 +47,20 @@ jobs:
           retention-days: 7
       - name: swift test
         run: app/scripts/test.sh
+
+  engine:
+    name: engine tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check -e ".[dev]"
+      - run: python -m pytest -q -p no:cacheprovider
 
   dmg:
     name: installer

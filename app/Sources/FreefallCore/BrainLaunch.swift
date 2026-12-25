@@ -377,6 +377,7 @@ public enum BrainLaunch {
             ("", "Detect automatically"), ("en", "English"), ("es", "Spanish"), ("fr", "French"),
             ("de", "German"), ("pt", "Portuguese (Brazil)"), ("ar", "Arabic"), ("hi", "Hindi"),
             ("zh", "Chinese"), ("ja", "Japanese"), ("ko", "Korean"), ("ru", "Russian"),
+            ("tr", "Turkish"),
         ]
 
         /// Extra `serve` arguments. Only known codes pass, so a stored value

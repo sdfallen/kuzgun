@@ -47,6 +47,10 @@ enum Shots {
             w.isOpaque = false
             w.backgroundColor = .clear
             w.contentView = host
+        case "welcome-ready":  // signed in: the page also names who receives the screen
+            state.chatgptSignIn = .chatgpt
+            state.provider = ChatGPTPlan.providerName
+            w = AppWindows.make("welcome", state: state)
         case "pill", "pill-working":
             state.label = name == "pill" ? .idle : .working
             let said = name == "pill" ? "İşte bu kadar. Ekranda üç program açık: Safari, Notlar ve Finder. Hangisine geçeyim?" : nil
