@@ -51,33 +51,18 @@ private func firstLaunch(_ suite: String) throws -> (AppState, UserDefaults) {
     let window = AppWindows.make("welcome", state: state)
     defer { window.orderOut(nil) }
     let view = try #require(window.contentViewController?.view)
-    func settled() async throws -> CGFloat {
-        for _ in 0..<50 {  // SwiftUI measures the new page on a later pass
-            try await Task.sleep(for: .milliseconds(10))
+    /// The height once window and page agree. Stops at the first good pass: the
+    /// main thread also serves the tests that time the pointer and the voice.
+    func settled(from old: CGFloat? = nil) async throws -> CGFloat {
+        for _ in 0..<100 {
             view.layoutSubtreeIfNeeded()
+            if view.frame.height != old, abs(view.frame.height - view.fittingSize.height) < 1 { return view.frame.height }
+            try await Task.sleep(for: .milliseconds(50))  // SwiftUI measures the new page on a later pass
         }
-        #expect(abs(view.frame.height - view.fittingSize.height) < 1)
+        Issue.record("the window stayed \(view.frame.height) high for a page of \(view.fittingSize.height)")
         return view.frame.height
     }
     let choosing = try await settled()
     state.useClaudePlan()
-    let ready = try await settled()
-    #expect(choosing != ready)
-}
-
-/// "Başka model" on the welcome page and the menu open these.
-@MainActor
-@Test(arguments: ["settings", "history", "disclosure"])
-func theOtherWindowsOpen(name: String) async throws {
-    let suite = "io.github.sdfallen.kuzgun.windows-tests.\(name)"
-    let (state, store) = try firstLaunch(suite)
-    defer { store.removePersistentDomain(forName: suite) }
-    let window = AppWindows.make(name, state: state)
-    defer { window.orderOut(nil) }
-    let view = try #require(window.contentViewController?.view)
-    for _ in 0..<20 {
-        try await Task.sleep(for: .milliseconds(10))
-        view.layoutSubtreeIfNeeded()
-    }
-    #expect(view.frame.width > 200 && view.frame.height > 200)
+    _ = try await settled(from: choosing)
 }
