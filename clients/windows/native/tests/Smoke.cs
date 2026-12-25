@@ -148,7 +148,7 @@ partial class Desktop {
             &&Log.Plain("12.5 cmd 1.1  click 519 243")=="12.5 cmd 1.1  click 519 243","the log leaves out what was typed");
         var log=Path.GetFullPath("log-copy.txt");Log.Copy(log);
         var written=File.ReadAllText(log);
-        Require(written.Contains("=== Kuzgun 0.5.2 açıldı. Windows")&&written.Contains("bildirim: Claude oturumu doğrulandı.")&&written.Contains(" kapandı, kod "),"the log keeps what happened");
+        Require(written.Contains("=== Kuzgun 0.6.0 açıldı. Windows")&&written.Contains("bildirim: Claude oturumu doğrulandı.")&&written.Contains(" kapandı, kod "),"the log keeps what happened");
         Require(composer.ContextMenu.Items.OfType<MenuItem>().Any(m=>(string)m.Header==LogTitle)&&tray.ContextMenuStrip.Items.Cast<System.Windows.Forms.ToolStripItem>().Any(m=>m.Text==LogTitle),"the log is in both menus");
 
         Console.WriteLine("render tier "+(RenderCapability.Tier>>16));
@@ -178,6 +178,19 @@ partial class Desktop {
         Require(Chat().Contains("Merhaba, ekranda ne var?")&&Chat().Contains("çevrimdışı örnek"),"question and answer remembered");
         Require(!Find<FrameworkElement>("Notice").IsVisible||Label("NoticeText").Text=="","no error");
         Require(overlay.Caption.IsVisible,"answer written on the screen");
+        // A task whose time has come starts by itself, also from the hidden pill; two of them one after the other.
+        Disappear();await Until(()=>!composer.IsVisible,5000);
+        Event(new Map{{"event","due"},{"text","Zamanı gelen bir"}});Event(new Map{{"event","due"},{"text","Zamanı gelen iki"}});
+        Require(Running&&composer.IsVisible&&due.Count==1,"a timed task starts by itself, the next one waits");
+        await Until(()=>due.Count==0&&child==null,60000);
+        Require(Chat().Contains("Zamanı gelen bir")&&Chat().Contains("Zamanı gelen iki"),"both were done");
+        // Somebody is typing: it waits, and the words stay.
+        Draft.Text="yarım kalmış bir cümle";
+        Event(new Map{{"event","due"},{"text","Zamanı gelen üç"}});
+        Require(!Running&&due.Count==1&&Draft.Text=="yarım kalmış bir cümle","it does not take the words away");
+        Draft.Clear();await Until(()=>due.Count==0&&child==null,60000);
+        Require(Chat().Contains("Zamanı gelen üç"),"then it comes");
+        engine=spare.Id;
         // A long message stays long enough to read once it has finished typing.
         var essay=string.Concat(Enumerable.Repeat("Uzun bir yanıt cümlesi okunabilmeli. ",8));
         overlay.Say(essay,Pill());
@@ -195,16 +208,24 @@ partial class Desktop {
         ShotOf(overlay.Caption,"summary");
         // The agent cursor glides between targets at the display's frame rate.
         overlay.Cursor.Appear(Dock());await Task.Delay(400);
+        // Sentences right after each other: none is written over before it was read.
+        overlay.Caption.Fade();await Task.Delay(300);
+        overlay.Say("Birinci cümle.",Pill());await Task.Delay(120);overlay.Say("İkinci cümle.",Pill());
+        Require(overlay.Caption.Shown=="Birinci cümle.\nİkinci cümle.","an unread sentence stays above the next");
+        await Until(()=>!overlay.Caption.Typing,5000);ShotOf(overlay.Caption,"sentences");
+        await Task.Delay(3000);overlay.Say("Üçüncü cümle.",Pill());
+        Require(overlay.Caption.Shown=="Üçüncü cümle.","what was read makes room");
+        overlay.Caption.Fade();
         // The words never lie on the composer, wherever the cursor is.
         overlay.Say("Kısa bir yanıt.",Pill());
         var plate=overlay.Caption.Plate;
         Require(plate.Top>=Pill().Bottom&&Math.Abs(plate.X+plate.Width/2-Pill().X-Pill().Width/2)<20,"a resting cursor: the words come centred under the composer");
         overlay.Aim(Pill().Right+60,Pill().Top+20,false);await Task.Delay(500);
         Require(overlay.Cursor.Opacity>.9,"the cursor is back when it goes to work");
-        overlay.Say("Kısa bir yanıt, imleç hapın hemen yanında.",Pill());
+        overlay.Caption.Fade();overlay.Say("Kısa bir yanıt, imleç hapın hemen yanında.",Pill());
         Require(!overlay.Caption.Plate.IntersectsWith(Pill()),"a cursor beside the composer: the words do not lie on it");
         overlay.Aim(700,400,false);await Task.Delay(500);
-        overlay.Say("Kısa bir yanıt, imleç uzakta.",Pill());
+        overlay.Caption.Fade();overlay.Say("Kısa bir yanıt, imleç uzakta.",Pill());
         Require(Math.Abs(overlay.Caption.Plate.Top+overlay.Caption.Plate.Height/2-408)<3,"a cursor at work: the words are beside it");
         int hop=0;
         var hops=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(330)};

@@ -23,18 +23,33 @@ Kuzgun ekranın üstünde küçük bir yazı hapı olarak durur. Ne istediğini 
 
 ## Paint'te çizer
 
-“Buraya oturan sevimli bir kedi çiz”, sonra “yanına kırmızı bir top da ekle”.
+“Karlı dağların önünde bir kurt çiz”, sonra “ayı daha büyük yap ve bir baykuş ekle”. Resim yarım dakikada gözünün önünde oluşur, istediğin kadar değiştirirsin; senin çizdiğin ne varsa yerinde kalır.
 
-<img src="assets/kuzgun/paint.png" alt="Kuzgun'un Paint'te çizdiği kedi ve top" width="760">
+<img src="assets/kuzgun/paint.png" alt="Kuzgun'un Paint'te çizdiği kurt ve baykuş" width="760">
+
+## Sunum, ödev, dilekçe, tablo hazırlar
+
+“Güneş sistemi hakkında 8 slaytlık sunum hazırla”, “bana aylık bütçe tablosu yap”. Ortaya gerçek bir PowerPoint, Word ya da Excel dosyası çıkar: kapak resmi, grafikler, konuşma notları, çalışan formüller. Sonra “bir slayt daha ekle” demen yeter.
+
+## Zamanı gelince işi kendi yapar
+
+“Her sabah 9'da haberleri özetle”, “gece 12'de bilgisayarı kapat”. Kuzgun kapalı olsa bile Windows açıksa o saatte açılır ve işi yapar.
+
+## Senin ağzınla konuşur
+
+Sen nasıl konuşuyorsan o da öyle konuşur: “sesi kısar mısınız” diyene kibar, “aga sesi kıs” diyene aga gibi. Başkasına yazdırdığın mesajın ağzı değişmez.
 
 ## Başka neler yapar
 
+- “Bilgisayar çok yavaş, bi bak” deyince sebebini bulur, eski geçici dosyaları temizler, açılışta başlayan programları kapatır; donan programı kapatır, istemediğini kaldırır
+- “Bu düzeni iş diye kaydet”, sonra “iş düzenimi aç”: programlar, klasörler ve sayfalar yerleriyle geri gelir
 - Uygulama, site, klasör açar; mesaj yazar, form doldurur, sayfalarda gezip istediğini bulur
 - Bilmediğini internetten araştırır; açık sayfayı, belgeyi, YouTube videosunu özetler
 - Tek cümleden site, oyun, araç yapar: “bana bir uzay oyunu yap”
 - Fotoğraf ve video düzenler, dosyaları taşır, sıkıştırır, dönüştürür
 - Alarm ve hatırlatma kurar; ses, parlaklık, tema, Wi-Fi, Bluetooth ayarlarını değiştirir
-- Satranç, 2048, Tetris ve Sudoku oynar
+- FL Studio, Blender, Photoshop, Aseprite gibi düğmelerini kendi çizen programları tanır, orada işi daha güçlü modele verir; “140 bpm karanlık bir trap beat yap” deyince notaları yazıp MIDI dosyası olarak hazırlar
+- Satranç, 2048, Tetris ve Sudoku oynar; “telefondan sana karşı satranç oynayacağım” deyince sana özel bir maç linki verir
 
 ## Kurulum
 
@@ -50,7 +65,7 @@ Kuzgun görevleri onay sormadan, gerçek fare ve klavye girdisiyle yapar. Çalı
 
 ## Hangi modeli kullanır
 
-Günlük işleri hızlı olan Claude Haiku 5.5 yapar. Soru çözme, konu anlatma, Paint'te çizim ve sıfırdan site gibi zor işlerde kendiliğinden Claude Sonnet 5.6'ya geçer, iş bitince geri döner.
+Günlük işleri hızlı olan Claude Haiku 5.5 yapar. Soru çözme, konu anlatma, çizim, müzik, belge hazırlama, sıfırdan site ve FL Studio gibi programlardaki zor işlerde kendiliğinden Claude Sonnet 5.6'ya geçer, iş bitince geri döner.
 
 ## Kaynaktan derleme
 

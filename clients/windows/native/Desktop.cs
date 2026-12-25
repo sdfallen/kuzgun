@@ -18,7 +18,7 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 
 [assembly:AssemblyTitle("Kuzgun")] // how the Task Manager calls it
 [assembly:AssemblyProduct("Kuzgun")]
-[assembly:AssemblyVersion("0.5.2.0")]
+[assembly:AssemblyVersion("0.6.0.0")]
 
 partial class Desktop {
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd,int id,uint flags,uint key);
@@ -276,8 +276,27 @@ partial class Desktop {
         if(!sending&&child==null&&spare!=null)Send(spare,new{op="draft",text=Compose(Draft.Text.Trim()),model=Model,front=before.ToInt64(),pill=PillAt()});
     }
 
+    readonly System.Collections.Generic.Queue<string> due=new System.Collections.Generic.Queue<string>();
+    DispatcherTimer later;int waits;
+    /// It starts as if the user had asked for it, when nothing else goes on.
+    void Due(){
+        later?.Stop();later=null;
+        if(due.Count==0||quitting)return;
+        string typed=composer.IsVisible?Draft.Text:"";
+        if(child!=null||micHeld||typed.Trim()!=""&&++waits<15){ // somebody types: a minute's patience
+            later=new DispatcherTimer{Interval=TimeSpan.FromSeconds(4)};
+            later.Tick+=(s,e)=>Due();later.Start();
+            return;
+        }
+        if(!composer.IsVisible)Appear();
+        waits=0;
+        Submit(due.Dequeue(),false,true);
+        if(typed.Trim()!=""){sending=true;Draft.Text=typed;Draft.CaretIndex=typed.Length;sending=false;}
+        if(due.Count>0)Due();
+    }
+
     /// spoken: the words came from this engine's microphone; it runs them too.
-    void Submit(string text=null,bool spoken=false){
+    void Submit(string text=null,bool spoken=false,bool timed=false){
         bool change=Running; // said to the running task
         if(child!=null&&!spoken&&!change)return;
         text=(text??Draft.Text).Trim();
@@ -297,7 +316,7 @@ partial class Desktop {
         lastTask=text;overlay.Clear();
         string whole=Compose(text);
         Say("user",text);
-        var request=new{op="run",text=whole,model=Model,spoken,pace,front=before.ToInt64(),pill=PillAt(),n=++serial};
+        var request=new{op="run",text=whole,model=Model,spoken,timed,pace,front=before.ToInt64(),pill=PillAt(),n=++serial};
         sending=true;Draft.Clear();sending=false; // no empty draft: this one is about to be sent
         Sweep();
         if(child!=null)op="run"; // the engine that heard it; before the working view: it reads Running
@@ -628,9 +647,9 @@ partial class Desktop {
         tray.Visible=false;tray.Dispose();UnregisterHotKey(handle,1);UnregisterHotKey(handle,2);
         Application.Current.Shutdown();
     }
-    [STAThread] static void Main(){
+    [STAThread] static void Main(string[] args){
         using(var mutex=new System.Threading.Mutex(true,@"Local\FreefallDesktopNative",out bool owner)){
-            if(!owner){MessageBox.Show("Kuzgun zaten açık.");return;}
+            if(!owner){if(!args.Contains("--zamanli"))MessageBox.Show("Kuzgun zaten açık.");return;} // Windows opens it for a timed task
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
             app.DispatcherUnhandledException+=(s,e)=>{
                 e.Handled=true;Log.Write("HATA "+e.Exception);

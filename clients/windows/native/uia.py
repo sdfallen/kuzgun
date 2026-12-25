@@ -236,16 +236,20 @@ def still_there(el: dict, gx: float, gy: float) -> bool:
 class LiveElements(ElementStore):
     """Reads the table for the frame a turn plans on, when the turn starts."""
 
-    def __init__(self, ring, task="", early=None):
-        """early: a read_front() already running for the first turn."""
+    def __init__(self, ring, task="", early=None, but=()):
+        """early: a read_front() already running for the first turn. but: programs (exe) that are not read."""
         super().__init__()
         self.task = task
         self.early = early
+        self.but = but
         self.ring = ring
 
     async def wait_for(self, seq, width, height, timeout=0.3):
         frames = self.ring.latest(1)
         if not frames or (frames[-1].width, frames[-1].height) != (width, height):
+            return None
+        if self.but and winapps._exe(winapps._pid(winapps.foreground())).lower() in self.but:
+            self.clear()
             return None
         t = time.perf_counter()
         early, self.early = self.early, None

@@ -187,6 +187,7 @@ class Written : Canvas {
     TextBlock[] rows=new TextBlock[0];
     double[] ends=new double[0]; // how far each line goes
     double total,lasts,high,last;
+    double gone,ahead; // how far the ball has come, and the seconds that were spared because the first words stood there already
     bool moving;
     Action done;
     public bool Writing{get;private set;}
@@ -233,7 +234,8 @@ class Written : Canvas {
         }
         return lines.ToArray();
     }
-    public void Say(string text,double width,Action finished=null){
+    /// `before`: the text begins with these words, which are there already; it goes on after them.
+    public void Say(string text,double width,Action finished=null,string before=null){
         text=text.Trim();done=finished;
         var words=Words(text,width);double space=Wide("a a")-2*Wide("a");
         var lines=Break(words,width,space);
@@ -259,7 +261,10 @@ class Written : Canvas {
         total=ends.Sum();
         // About as fast as Skydive writes; a long answer is there after two seconds and a bit.
         lasts=Math.Max(.2,text.Length/Math.Max(62.0,text.Length/2.2));
-        high=High;last=0;Writing=true;
+        double had=before==null||bare!=null?0:Math.Min(gone,ends.Take(Break(Words(before,width),width,space).Length).Sum());
+        ahead=had<=0||total<=0?0:lasts*(1-Math.Pow(1-Math.Min(1,had/total),1/1.4));
+        if(had<=0)high=High;
+        last=ahead;Writing=true;
         clock.Restart();Frame(null,null);
         if(!moving){moving=true;CompositionTarget.Rendering+=Frame;}
     }
@@ -267,8 +272,8 @@ class Written : Canvas {
     public void Stop(){if(moving){moving=false;CompositionTarget.Rendering-=Frame;}Writing=false;}
 
     void Frame(object s,EventArgs e){
-        double now=clock.Elapsed.TotalSeconds,k=Math.Min(1,now/lasts);
-        double way=total*(1-Math.Pow(1-k,1.4)),reach=0; // the ball slows down a little toward the end
+        double now=ahead+clock.Elapsed.TotalSeconds,k=Math.Min(1,now/lasts);
+        double way=gone=total*(1-Math.Pow(1-k,1.4)),reach=0; // the ball slows down a little toward the end
         int row=0;
         while(row<rows.Length-1&&way>=ends[row]){way-=ends[row];reach=Math.Max(reach,ends[row]);row++;}
         double x=k<1?Math.Min(way,ends[row]):ends[row];
@@ -298,12 +303,19 @@ class Written : Canvas {
 class Caption : Window {
     readonly Written words=new Written();
     DispatcherTimer expiry;
+    DateTime read; // when what stands there will have been read
+    public string Shown{get;private set;}="";
     public Caption(){Data.Glass(this);Content=words;}
     /// Beside the agent cursor (the words end at its left), or centred under the composer.
     public void Say(string text,Rect pill,Point? cursor){
         expiry?.Stop();
         text=text.Trim();
-        words.Say(text,420,()=>expiry=Data.Later(ReadMs(text),Fade));
+        // Several sentences right after each other: what nobody had the time to read stays, above the new one.
+        string before=IsVisible&&Shown!=""&&Shown!=text&&DateTime.UtcNow<read&&Shown.Length+text.Length<900?Shown:null;
+        read=(before==null?DateTime.UtcNow.AddMilliseconds(1200):read).AddMilliseconds(50*text.Length);
+        if(before!=null)text=before+"\n"+text;
+        Shown=text;
+        words.Say(text,420,()=>expiry=Data.Later(ReadMs(text),Fade),before);
         var area=SystemParameters.WorkArea;var plate=words.Plate;
         double wide=plate.Width+Written.Extra,x=pill.X+(pill.Width-plate.Width)/2;
         double under=pill.Bottom+10,y=under;
@@ -327,7 +339,7 @@ class Caption : Window {
     public bool Typing=>words.Writing;
     public Rect Plate=>new Rect(new Point(Left+Written.Edge,Top+Written.Edge),words.Plate);
     public void Fade(){
-        expiry?.Stop();
+        expiry?.Stop();Shown="";
         if(!IsVisible)return;
         var fade=new DoubleAnimation(0,TimeSpan.FromMilliseconds(180));
         fade.Completed+=(s,e)=>{if(Opacity==0){words.Stop();Hide();}};

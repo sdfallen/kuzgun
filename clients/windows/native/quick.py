@@ -30,10 +30,16 @@ WM_CLOSE, WM_APPCOMMAND, APP_PLAY, APP_PAUSE = 0x10, 0x319, 46, 47
 SW_MAXIMIZE, SW_MINIMIZE = 3, 6
 
 # "açar mısın" -> "ac": folded text, so ı/i, ü/u, ş/s and ç/c are one letter.
-POLITE = re.compile(r"^(?:(?:kuzgun|freefall|lutfen|hadi|simdi) )+|(?: (?:lutfen|hemen|simdi))+$")
+# Words around a request that change nothing in it. The street's are among them: "aga sesi kis lan" is done as fast as "sesi kis".
+_CALLED = "aga|agam|abi|abicim|kanka|kankam|kanki|knk|moruk|reis|hocam|kral|birader|dostum|bro|canim|lan|ulan|olm|ya|yaa|be|amk|aq|mk"
+POLITE = re.compile(rf"^(?:(?:kuzgun|freefall|lutfen|hadi|simdi|hele|bi|bir zahmet|{_CALLED}) )+|"
+                    rf"(?: (?:lutfen|hemen|simdi|hele|bakalim|acaba|bi zahmet|bir zahmet|{_CALLED}))+$")
 ASK = (("acar misin", "ac"), ("kapatir misin", "kapat"), ("kisar misin", "kis"), ("yukseltir misin", "yukselt"),
        ("durdurur musun", "durdur"), ("gosterir misin", "goster"), ("yeniler misin", "yenile"),
-       ("alir misin", "al"), ("yapar misin", "yap"))
+       ("alir misin", "al"), ("yapar misin", "yap"),
+       ("acsana", "ac"), ("aciver", "ac"), ("kapatsana", "kapat"), ("kapativer", "kapat"), ("kapa", "kapat"), ("kapasana", "kapat"),
+       ("kissana", "kis"), ("kisiver", "kis"), ("yukseltsene", "yukselt"), ("durdursana", "durdur"), ("gostersene", "goster"),
+       ("yenilesene", "yenile"), ("alsana", "al"), ("yapsana", "yap"), ("gecsene", "gec"), ("gectir", "gec"))
 UNITS = dict(sifir=0, bir=1, iki=2, uc=3, dort=4, bes=5, alti=6, yedi=7, sekiz=8, dokuz=9)
 TENS = dict(on=10, yirmi=20, otuz=30, kirk=40, elli=50, altmis=60, yetmis=70, seksen=80, doksan=90, yuz=100)
 
@@ -391,6 +397,8 @@ def match(task: str, apps=None):
     """The action for a request that is one whole known phrase, else None."""
     text = winapps.fold(task.replace("%", " yuzde "))
     text = POLITE.sub("", text)
+    if (short := re.sub(r"\b(?:bi|su|bir) (?!$)", "", text)) in PHRASES or short.rpartition(" ")[2] in dict(ASK):
+        text = short  # "su sesi bi kis"
     for ask, plain in ASK:
         if text.endswith(" " + ask):
             text = text[:-len(ask)] + plain

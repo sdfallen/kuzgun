@@ -2174,6 +2174,14 @@ class Brain:
             cmd.verb == "press" and "return" in cmd.args.get("keys", [])
         )
 
+    def _why_not_done(self) -> str:
+        """What the model is told when _settle has refused its done."""
+        return (
+            "You wrote done, but your last action changed nothing on screen, so it did not take "
+            "effect. If the task was already complete before it, reply with done alone; "
+            "otherwise try another way."
+        )
+
     async def _settle(self) -> bool:
         """Wait (bounded) until the screen shows a reaction to our last action.
         True when a click or a Return since the last settle changed nothing on
@@ -2539,11 +2547,7 @@ class Brain:
                     # (public #624): that is not done, whatever the summary says.
                     self.print("done refused: the last action changed nothing on screen")
                     self._log("done_check", ok=False, reason="no visible change after the last action")
-                    self.feedback.append(
-                        "You wrote done, but your last action changed nothing on screen, so it did not take "
-                        "effect. If the task was already complete before it, reply with done alone; "
-                        "otherwise try another way."
-                    )
+                    self.feedback.append(self._why_not_done())
                     if self._after_repeat(changes0, result):
                         break
                     if turn < self.cfg.max_turns:

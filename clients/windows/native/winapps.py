@@ -521,7 +521,16 @@ def _new_front(before: set[int], want: str, exe_hint: str):
     return None
 
 
+def framed(frame_hwnd: int) -> str:
+    """The program of the Store app inside a frame; "" while it shows none (it is asleep)."""
+    return next((exe for h in _content(frame_hwnd) if (exe := _exe(_pid(h))) != "applicationframehost.exe"), "")
+
+
 def _has_content(frame_hwnd: int) -> bool:
+    return bool(_content(frame_hwnd))
+
+
+def _content(frame_hwnd: int) -> list[int]:
     found = []
 
     def each(h, _):
@@ -533,7 +542,7 @@ def _has_content(frame_hwnd: int) -> bool:
         return True
 
     user32.EnumChildWindows(frame_hwnd, WNDENUMPROC(each), 0)
-    return bool(found)
+    return found
 
 
 def ready(hwnd: int, timeout_s: float = READY_WAIT_S) -> None:

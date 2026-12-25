@@ -1,22 +1,29 @@
-"""Plays a whole chess game against a website's computer opponent.
+"""Plays whole chess games: against a website's computer opponent, and against the user on their phone or a friend (Room).
 
 The planner opens the page and starts the game; `open "chess engine"` then hands
 the board to this module: it reads the board from the screen, lets the local
 Stockfish pick the move and clicks it, about half a second per move. A vision
 model needs 5-18 s for one move, and often plays an illegal one.
 
-Only against a computer: sites forbid engine help against people. The page's
-title must say so (COMPUTER_PAGES), and is checked again before every move.
+On such a page only against a computer: these sites forbid engine help against
+people. The page's title must say so (COMPUTER_PAGES), and is checked again before
+every move. A person is played in a Room: a private game on an open server made for
+people and programs at one board, with whoever was given its link.
 
 The board is read without knowing the site's pieces or colours: a square is
 occupied when its middle has texture. All 64 squares must match the position
 after exactly one legal move, so a popup or a half-finished animation is never
 taken for a move.
 """
+import json
 import os
+import re
 import subprocess
 import sys
+import threading
 import time
+import uuid
+from pathlib import Path
 
 from PIL import Image, ImageChops, ImageStat
 
@@ -68,6 +75,15 @@ class Engine:
             if line.startswith(last):
                 return out
         raise ChessError("the chess engine stopped")
+
+    def answer(self, fen):
+        """The best move in a position, as the server reads it: Ng1f3, exd5 as e4d5, O-O, e7e8=Q."""
+        move = self._ask(f"position fen {fen}\ngo movetime {THINK_MS}", "bestmove")[-1].split()[1]
+        rows = re.sub(r"\d", lambda n: "." * int(n[0]), fen.split()[0]).replace("/", "")
+        piece = rows[sq(move[:2])].upper()
+        if piece == "K" and move[0] == "e" and move[2] in "gc":
+            return "O-O" if move[2] == "g" else "O-O-O"
+        return ("" if piece == "P" else piece) + move[:4] + ("=" + move[4].upper() if len(move) == 5 else "")
 
     def _position(self, moves):
         return "position startpos" + (" moves " + " ".join(moves) if moves else "") + "\n"
@@ -265,3 +281,175 @@ def _reply(board, position, before, legal, grab, check):
                 return None
         time.sleep(.03)
     return None
+
+
+SITE = "https://chess.aiursoft.com"
+TOKEN = "__RequestVerificationToken"
+KEPT = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "FreefallDesktop" / "chess.json"
+FORGOTTEN_S = 50  # the server takes the seat of a player it has not heard of for a minute
+EMPTY_S = 1800  # nobody came, or nobody is there any more
+AGAIN_S = 20  # from the end of a game to the next one
+_room = None
+
+
+class Room:
+    """A private game that Kuzgun hosts under its own name, in the background, until the other one leaves.
+    tell(text): what the user should hear of it."""
+
+    def __init__(self, tell, theirs="white", kept=None):
+        import httpx
+        self.tell, self.theirs, self.over, self.lock = tell, theirs, threading.Event(), threading.Lock()
+        self.web = httpx.Client(base_url=SITE, follow_redirects=True, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+        if kept:
+            self.theirs, self.token, self.number = kept["theirs"], kept["token"], kept["number"]
+            self.web.cookies.update(kept["cookies"])
+        else:
+            self.token = re.search(TOKEN + r'"[^>]*value="([^"]+)"', self.web.get("/Guest").text)[1]
+            self.web.post("/Guest", data={"NickName": "Kuzgun", "ReturnUrl": "/Lobby", TOKEN: self.token})
+            made = self.web.post("/rooms/create", data={TOKEN: self.token}).raise_for_status()
+            self.number = int(made.url.path.rpartition("/")[2])
+            self._act("settings", Name="Kuzgun ile satranç", Minutes=0, IncrementSeconds=0, Public=False, RandomColors=False)
+        self.link = f"{SITE}/rooms/{self.number}"
+        threading.Thread(target=self._host, daemon=True).start()
+
+    def _state(self):
+        """The room as it is now. Asking also tells the server that Kuzgun is there."""
+        state = self.web.get(f"/rooms/{self.number}.json").raise_for_status().json()
+        with self.lock:
+            if not self.over.is_set():  # a room that is being left is not come back to
+                KEPT.parent.mkdir(parents=True, exist_ok=True)
+                KEPT.write_text(json.dumps(dict(theirs=self.theirs, token=self.token, number=self.number, cookies=dict(self.web.cookies))), "utf-8")
+        return state
+
+    def _forget(self):
+        with self.lock:
+            self.over.set()
+            KEPT.unlink(missing_ok=True)
+
+    def _act(self, kind, **fields):
+        for _ in range(4):  # somebody may come in between the two calls
+            reply = self.web.post(f"/rooms/{self.number}/action", data=dict(
+                fields, Kind=kind, Version=self._state()["Version"], CommandId=str(uuid.uuid4())), headers={"RequestVerificationToken": self.token})
+            if reply.status_code != 409:
+                break
+        return reply.raise_for_status().json()
+
+    def leave(self):
+        self._forget()
+        try:
+            self._act("leave")
+        except Exception:  # it is gone already, or the server takes the seat by itself
+            pass
+
+    def _host(self):
+        import httpx
+        from websockets.exceptions import WebSocketException
+        engine, alone, lost, ended = None, time.monotonic(), None, None
+        try:
+            engine = Engine()
+            while not self.over.is_set():
+                try:
+                    state = self._state()
+                    lost, now = None, time.monotonic()
+                    other = next((m for m in state["Members"] if m["Id"] != state["Viewer"]), None)
+                    if state["Stage"] == "playing":
+                        ended = self._play(engine, state) or ended
+                        alone = time.monotonic()
+                    elif other and (ended is None or now - ended > AGAIN_S):
+                        self._seat(state, other)
+                    elif other:
+                        alone = now
+                    elif now - alone > EMPTY_S:
+                        self.leave()
+                except (httpx.HTTPError, OSError, WebSocketException) as exc:
+                    if self.over.is_set():
+                        break
+                    if getattr(getattr(exc, "response", None), "status_code", 0) == 404:
+                        self.tell("Satranç odası kapandı.")
+                        break
+                    lost = lost or time.monotonic()
+                    if time.monotonic() - lost > FORGOTTEN_S:
+                        self.tell("Satranç sunucusuna ulaşılamıyor, maç yarıda kaldı.")
+                        break
+                self.over.wait(1)
+        except ChessError as exc:
+            self.tell(f"Satranç maçı durdu: {exc}.")
+        finally:
+            self._forget()
+            if engine:
+                engine.close()
+
+    def _seat(self, state, other):
+        if state["Stage"] == "finished":
+            self._act("next")
+            self.theirs = "black" if self.theirs == "white" else "white"
+        mine = "black" if self.theirs == "white" else "white"
+        for who, seat in ((state["Viewer"], mine), (other["Id"], self.theirs)):
+            self._act("move", Target=who, Seat=seat)
+        self._act("start")
+        self.tell(f"{other['NickName']} geldi, satranç başladı.")
+
+    def _play(self, engine, room):
+        """One game to its end; when that was. None: the connection has to be made anew."""
+        from websockets.sync.client import connect
+        cookies = "; ".join(f"{k}={v}" for k, v in self.web.cookies.items())
+        with connect(f"{SITE.replace('http', 'ws', 1)}/games/{room['CurrentGameId']}.ws", origin=SITE, additional_headers={"Cookie": cookies}) as line:
+            heard, sent = time.monotonic(), -1
+            while not self.over.is_set():
+                if time.monotonic() - heard > 10:
+                    heard = time.monotonic()
+                    if self._state()["CurrentGameId"] != room["CurrentGameId"]:
+                        return time.monotonic()
+                try:
+                    state = json.loads(line.recv(timeout=1))
+                except TimeoutError:
+                    continue
+                if state.get("Error") not in (None, "stale", "ended"):
+                    raise ChessError(f"the server did not take a move ({state['Error']})")
+                state = state.get("State", state)
+                game, ply, white = state["Game"], len(state["Moves"]), state["WhiteId"] == room["Viewer"]
+                if game["Ended"]:
+                    if not self.over.is_set():
+                        self.tell(_ending(state, white))
+                    return time.monotonic()
+                if (game["Turn"] == "w") == white and ply != sent:
+                    sent, move = ply, engine.answer(state["Position"])
+                    line.send(json.dumps(dict(Id=str(uuid.uuid4()), Kind="move", ExpectedPly=ply, Move=move)))
+                    if os.environ.get("FREEFALL_TRACE"):
+                        print(f"{time.perf_counter():.3f}   chess {self.number}: {move}", file=sys.stderr, flush=True)
+
+
+def _ending(state, white):
+    n, won, how = (len(state["Moves"]) + 1) // 2, state["Game"]["Won"], state["EndReason"]
+    if not won:
+        return f"Satranç {n}. hamlede berabere bitti."
+    if (won["AsChar"] == "w") == white:
+        return {"Checkmate": f"{n} hamlede mat ettim, satrancı kazandım.", "Resigned": "Pes ettin, satrancı kazandım."}.get(how, "Masadan ayrıldın, satranç bitti.")
+    return f"Satrancı sen kazandın, {n}. hamlede" + (" mat oldum." if how == "Checkmate" else " bitti.")
+
+
+def invite(tell, theirs=None) -> str:
+    """The link of a private game; the room that is open already, while there is one. `theirs`: the colour they asked for."""
+    global _room
+    if _room is None or _room.over.is_set():
+        _room = Room(tell, theirs or "white")
+    elif theirs:
+        _room.theirs = theirs
+    return _room.link
+
+
+def leave() -> bool:
+    if _room is None or _room.over.is_set():
+        return False
+    _room.leave()
+    return True
+
+
+def resume(tell) -> None:
+    """Kuzgun was started anew, or with another model, in the middle of a game."""
+    global _room
+    try:
+        if time.time() - KEPT.stat().st_mtime < FORGOTTEN_S:
+            _room = Room(tell, kept=json.loads(KEPT.read_text("utf-8")))
+    except (OSError, ValueError, KeyError):
+        pass

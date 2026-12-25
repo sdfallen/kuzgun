@@ -17,13 +17,16 @@ COLOURS = dict(black=(0, 0, 0), gray=(127, 127, 127), darkred=(136, 0, 21), red=
                beige=(239, 228, 176), lightgreen=(181, 230, 29), lightblue=(153, 217, 234), bluegray=(112, 146, 190),
                lavender=(200, 191, 231), grey=(127, 127, 127), lightgrey=(195, 195, 195))
 LINE = re.compile(r"paint (?:(?P<colour>" + "|".join(sorted(COLOURS, key=len, reverse=True)) + r"|#[0-9a-f]{6}) )?"
-                  r"(?P<filled>filled )?(?P<how>smooth |circle |ellipse )?(?P<at>-?[\d.]+(?:[ ,]+-?[\d.]+)+)", re.I)
+                  r"(?P<filled>filled )?(?P<how>smooth |circle |ellipse |rect )?(?P<at>-?[\d.]+(?:[ ,]+-?[\d.]+)+)", re.I)
 POINT_S = .012  # a web page sees the mouse once a frame or so
 PAINT_S = .001  # Paint takes every point
+FILL_S = .004  # but not every one of the long rows of a filling
 MARGIN = 5  # pixels between Paint's picture and the edge of its view
+EDGE, LOOKS = 10, 12  # pixels in a row that make a picture's edge; lines it is looked for along
 STEP = 7  # pixels between the points of a curve
 ROW = 2  # pixels between the rows of the filling
 SWATCH = 12  # pixels of one colour in a row: a field of the palette
+BRUSH = 19.3  # fields from the palette's first to the brushes
 
 
 def points(how: str, numbers: list[float]) -> list[tuple[float, float]]:
@@ -33,10 +36,12 @@ def points(how: str, numbers: list[float]) -> list[tuple[float, float]]:
             raise ValueError("write paint circle X Y R")
         x, y, r = numbers
         return _round(x, y, r, r)
-    if how == "ellipse":
+    if how in ("ellipse", "rect"):
         if len(numbers) != 4:
-            raise ValueError("write paint ellipse X Y W H (its box)")
+            raise ValueError(f"write paint {how} X Y W H (its box)")
         x, y, w, h = numbers
+        if how == "rect":
+            return [(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)]
         return _round(x + w / 2, y + h / 2, w / 2, h / 2)
     if len(numbers) < 4 or len(numbers) % 2:
         raise ValueError("a stroke needs two or more points, each X Y")
@@ -74,14 +79,25 @@ def canvas(hwnd: int) -> tuple[int, int, int, int] | None:
     left, top = winapps.rect(inside)[:2]
     right, bottom = left + size.right, top + size.bottom
 
-    def end(strip):
-        """Past the last pixel that is not of the bluish ground around the picture."""
-        return next((i + 1 for i in range(len(strip) - 1, -1, -1) if not (strip[i][0] < strip[i][1] < strip[i][2] and 8 < strip[i][2] - strip[i][0] < 40)), 0)
     import mss
     with mss.MSS() as screen:
-        across = screen.grab(dict(left=left, top=top + 2 * MARGIN, width=right - left, height=1)).pixels[0]
-        down = [row[0] for row in screen.grab(dict(left=left + 2 * MARGIN, top=top, width=1, height=bottom - top)).pixels]
-    return left + MARGIN, top + MARGIN, left + end(across), top + end(down)
+        shot = screen.grab(dict(left=left, top=top, width=right - left, height=bottom - top))
+    raw, wide, high = bytes(shot.raw), shot.width, shot.height
+
+    def end(x, y, on, count):
+        """Past the last pixels that are not of the bluish ground around the picture; the grips at its edge are smaller."""
+        run, at = 0, ((y + on[1] * (count - 1)) * wide + x + on[0] * (count - 1)) * 4
+        for i in range(count - 1, -1, -1):
+            b, g, r = raw[at:at + 3]
+            run = 0 if r < g < b and 8 < b - r < 40 else run + 1
+            if run == EDGE:
+                return i + EDGE
+            at -= (on[1] * wide + on[0]) * 4
+        return 0
+    # Along many lines: a picture may have the ground's own colour where one of them ends.
+    across = max(end(0, y, (1, 0), wide) for y in {2 * MARGIN, *range(2 * MARGIN, high, max(1, high // LOOKS))} if y < high)
+    down = max(end(x, 0, (0, 1), high) for x in {2 * MARGIN, *range(2 * MARGIN, wide, max(1, wide // LOOKS))} if x < wide)
+    return left + MARGIN, top + MARGIN, left + across, top + down
 
 
 def shown(area, m) -> tuple[int, int, int, int]:
@@ -97,6 +113,12 @@ def rgb(name: str) -> tuple[int, int, int]:
         return COLOURS[name.lower()]
     want = [int(name[i:i + 2], 16) for i in (1, 3, 5)]
     return min(COLOURS.values(), key=lambda c: sum((a - b) ** 2 for a, b in zip(c, want)))
+
+
+def brush(box) -> tuple[int, int] | None:
+    """Where Paint's brushes are: left of the palette, so many of its fields away."""
+    one, two = swatch(COLOURS["black"], box), swatch(COLOURS["gray"], box)
+    return (one[0] - round(BRUSH * (two[0] - one[0])), one[1]) if one and two else None
 
 
 def swatch(colour, box) -> tuple[int, int] | None:

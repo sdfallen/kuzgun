@@ -1,7 +1,7 @@
 [Setup]
 AppId=FreefallNativeWindows
 AppName=Kuzgun
-AppVersion=0.5.2
+AppVersion=0.6.0
 AppPublisher=Kuzgun (local Windows build)
 DefaultDirName={localappdata}\Programs\FreefallNative
 PrivilegesRequired=lowest
@@ -36,6 +36,9 @@ Name: "{userprograms}\Kuzgun"; Filename: "{app}\Kuzgun.exe"; Check: not IsVerifi
 Name: "{userdesktop}\Kuzgun"; Filename: "{app}\Kuzgun.exe"; Check: not IsVerification
 [Run]
 Filename: "{app}\Kuzgun.exe"; Description: "Kuzgun"; Flags: nowait postinstall skipifsilent
+; The Windows task that opens Kuzgun for a timed task (routines.py)
+[UninstallRun]
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /F /TN ""Kuzgun zamanli isler"""; Flags: runhidden; RunOnceId: "zamanli"
 [Code]
 function IsVerification: Boolean;
 begin

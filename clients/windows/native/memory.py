@@ -21,7 +21,7 @@ def lines() -> list[str]:
 
 def _write(kept: list[str]) -> None:
     FILE.parent.mkdir(parents=True, exist_ok=True)
-    FILE.write_text("\n".join(kept[-MOST:]) + "\n", encoding="utf-8")
+    FILE.write_text("".join(line + "\n" for line in kept[-MOST:]), encoding="utf-8")
 
 
 def remember(text: str) -> None:
@@ -34,6 +34,9 @@ def forget(text: str) -> bool:
     wanted, kept = set(winapps.fold(text).split()), lines()
     if not kept:
         return False
+    if wanted and wanted <= {"all", "everything", "hepsi", "hepsini"}:
+        _write([])
+        return True
     shared = [len(wanted & set(winapps.fold(line).split())) for line in kept]
     if not max(shared):
         return False

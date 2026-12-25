@@ -58,7 +58,7 @@ partial class Desktop {
                 try{
                     var d=json.Deserialize<Map>(e.Data);
                     if(child==p)Event(d);
-                    else if(d.S("event")=="caption")overlay.Subtitles.Say(d.S("text")); // they outlast the task
+                    else if(d.S("event")=="caption"||d.S("event")=="news"||d.S("event")=="due")Event(d); // they outlast the task
                     else if(p==spare&&hands&&d.S("event")!="checked")Event(d);
                     else if(child==null&&(p==spare||spare==null))Checked(d); // a waiting spare is silent, but for this
                 }
@@ -203,6 +203,9 @@ partial class Desktop {
         case "chess": return "Satranç oynuyor  "+rest;
         case "read": return "Okuyor  "+rest;
         case "paint": return "Çiziyor…";
+        case "music": return "Notaları yazıyor…";
+        case "desk": return rest.StartsWith("save")?"Düzeni kaydediyor…":rest.StartsWith("open")?"Düzeni kuruyor…":"Düzenlere bakıyor…";
+        case "paper": return rest==""?"Belgeyi hazırlıyor…":"Yazıyor  "+rest;
         case "captions": return rest=="off"?"Altyazıyı kapatıyor":"Altyazıyı açıyor";
         case "find": return "Araştırıyor  "+rest;
         case "open": return "Açıyor  "+rest.Trim('"');
@@ -243,6 +246,12 @@ partial class Desktop {
             Heard("Mikrofon bağlı değil…");break;
         case "caption":
             overlay.Subtitles.Say(text);break;
+        case "due": // a task whose time has come
+            Log.Write("zamanı geldi: "+text);
+            if(!due.Contains(text))due.Enqueue(text); // one that comes often does not pile up behind a long task
+            Due();break;
+        case "news": // of a chess game that goes on beside the tasks
+            Say("assistant",text);overlay.Say(text,Pill());break;
         case "partial":
             Heard("“"+text+"”");break;
         case "decoding":
@@ -272,6 +281,8 @@ partial class Desktop {
             overlay.Clear();overlay.Cursor.Leave(Dock());break;
         case "answer":
             answered=true;Say("assistant",text);overlay.Say(text,Pill());break;
+        case "private": // for the user's eyes: neither the next request's talk nor the log has it
+            answered=true;overlay.Say(text,Pill());break;
         case "draw":
             if(d.S("verb")=="answer"||d.S("verb")=="el_answer"){
                 var words=((Map)d["args"]).S("text");

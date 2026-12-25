@@ -1,5 +1,5 @@
 """The stronger model, for what the daily one does clearly worse: solving and teaching a question on the screen
-(bridge.py), drawing a picture in Paint, writing a page or a game (maker.py). The daily one stays at the head of everything else.
+(bridge.py), drawing a picture (art.py), writing a page or a game (maker.py). The daily one stays at the head of everything else.
 
 Its process starts while the user is still typing such a request, stays for what is said about it next, and goes.
 """
@@ -16,11 +16,22 @@ OUT_S = 1800  # not asked again for so long after it failed (its limit is used u
 TEACHES = re.compile(r"^(?!.*\b(sorun(?!un\b)|hata|ariza|yazici|internet|wifi|baglanti|sudoku|bulmaca|captcha|zip|rar|arsiv|sifre|sikistir))"
                      r".*\bcoz(?!unurlu)|\b(anlamadim|anlamiyorum|anlayamad\w*|ispat\w*|kanitla\w*|denklem\w*|integral\w*|turev\w*|trigonometri\w*|"
                      r"geometri\w*|solve|prove)\b|"
-                     r"^(?!.*\b(sayfa|site|haber|makale|yazi|video|klasor|dosya|belge|mail|mesaj|sohbet|program|uygulama|ayar|excel|word|powerpoint|chrome|windows|paint|page|article|file|folder)\w*)"
+                     r"^(?!.*\b(fikra|saka|espri|hikaye|masal|siir|anini|ruya|joke|story|poem|sayfa|site|haber|makale|yazi|video|klasor|dosya|belge|mail|mesaj|sohbet|program|uygulama|ayar|excel|word|powerpoint|chrome|windows|paint|page|article|file|folder)\w*)"
                      r".*\b(anlat|acikla|ogret|konu anlatimi|explain|teach)", re.S)
+# Words somebody will read or laugh about: the daily one's are flat.
+WRITES = re.compile(r"\b(fikra|espri|siir|hikaye|masal|sarki soz|sozleri|mektup|joke|poem|story|lyrics|rap(?=\b|i\b))\w*\b.*\b(yaz|anlat|uydur|hazirla|yap|soyle|patlat|bul|write|tell|make|create)|"
+                    r"\b(write|tell|make up)\b.*\b(joke|poem|story|lyrics|letter)\b", re.S)
+# A whole document: a writer of its own makes the file (papers.py), the planner only asks for it.
+OF_PAPERS = re.compile(r"\b(sunum|sunu(?=\b|yu|ya|m|n)|slayt|belge(?!sel)|odev|kompozisyon|makale|dilekce|cv|ozgecmis|rapor|sozlesme|tez(?=\b|i|e)|tablo|powerpoint|word|excel|mektup"
+                       r"|presentation|slides?|document|essay|homework|report|resume|spreadsheet)")
+PAPERS = re.compile(r"\b(sunum|sunu(?=\b|yu|m)|slayt|powerpoint|pptx?|odev|kompozisyon|makale|deneme yazi|dilekce|cv|ozgecmis|motivasyon mektubu|niyet mektubu|on yazi|"
+                    r"konusma metni|rapor|tutanak|sozlesme|tez(?=\b|i|im)|word|docx?|excel|xlsx?|cizelge|"
+                    r"(butce|gider|gelir|harcama|stok|maas|borc|ders|calisma|takip|fatura|not|puan|vardiya|yoklama)\w* (tablo|program|cizelge|liste))\w*\b"
+                    r".*\b(yaz|hazirla|yap|olustur|cikar|duzenle|donustur|cevir|tasarla)|"
+                    r"\b(make|write|create|prepare|build)\b.*\b(presentation|slides|deck|essay|homework|report|resume|cv|cover letter|petition|contract|spreadsheet|budget)\b", re.S)
 DRAWS = re.compile(r"^(?!.*\b(alt|ust)in[ia] ciz).*\b(ciz(?!erek|elge|gi)\w*|(resmini|resim) yap\w*|draw)\b", re.S)
-# About the picture that was just drawn, and nothing the daily model does at once.
-CLOSES = re.compile(r"\b(kapat|kaydet|geri al|ac\b|close|save|undo)")
+# Nothing to illustrate: a line or a shape, which a stroke of the pen draws at once.
+SHAPE = re.compile(r"\b(cizgi\w*|daire\w*|cember\w*|yuvarlak\w*|kare(?!ka)\w{0,3}|dikdortgen\w*|ucgen\w*|nokta\w*|ok(?:u|un)?|line|circle|square|rectangle|triangle|dot|arrow)\b")
 GOES_ON = re.compile(r"^\W*(peki|neden|niye|nasil|nereden|ama|yani|hayir|anla|tekrar|bir daha|yine|baska|diger|sonraki|simdi|o zaman|bi de|bide|ya |emin|"
                      r"bu (adim|kisim|son)|son adim|why|how|what about|again|next)")
 
@@ -33,11 +44,9 @@ def name(like) -> str:
     return MODEL if like.name.startswith("claude-cli:") and time.monotonic() >= _out else like.name
 
 
-def wanted(said: str, paint: bool = False) -> bool:
-    """`said`: the request, folded. `paint`: Paint is in front. Also what goes on about what was just taught or drawn."""
-    if TEACHES.search(said) or DRAWS.search(said):
-        return True
-    return time.monotonic() < _until and bool(GOES_ON.search(said) or paint and not CLOSES.search(said))
+def wanted(said: str) -> bool:
+    """`said`: the request, folded. Also what goes on about what was just taught."""
+    return bool(TEACHES.search(said) or WRITES.search(said) or time.monotonic() < _until and GOES_ON.search(said))
 
 
 async def planner(like, prompt: str):

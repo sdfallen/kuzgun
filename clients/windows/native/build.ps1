@@ -24,7 +24,7 @@ if ($Runtime) {
     & $py "$PSScriptRoot\package.py" $Repo $stage $cache
     if($LASTEXITCODE){throw "Runtime failed"}
 }
-foreach ($name in "bridge.py","speech.py","ear.py","keys.py","pen.py","board.py","strong.py","tetris.py","files.py","alarms.py","maker.py","photo.py","video.py","captions.py","winapps.py","uia.py","quick.py","puzzles.py","memory.py","chess_play.py","finger.py","signin.py","reading.py","pcinfo.py","webpage.py") {
+foreach ($name in "bridge.py","speech.py","ear.py","keys.py","pen.py","board.py","strong.py","tetris.py","files.py","alarms.py","maker.py","art.py","music.py","apps.py","tone.py","doctor.py","routines.py","desks.py","papers.py","ooxml.py","photo.py","video.py","captions.py","winapps.py","uia.py","quick.py","puzzles.py","memory.py","chess_play.py","finger.py","signin.py","reading.py","pcinfo.py","webpage.py") {
     Copy-Item -LiteralPath "$PSScriptRoot\$name" -Destination "$stage\engine\$name"
 }
 New-Item -ItemType Directory -Force -Path "$stage\fonts" | Out-Null

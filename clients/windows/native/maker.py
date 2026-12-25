@@ -33,6 +33,13 @@ TRIAL_S = 1.6  # a page shows its mistakes in the first moments, or not by itsel
 LONGEST_S = 150
 KEPT_S = 240
 PORT = 47811
+PIECES = """Reply only with the pieces to replace, each written exactly so:
+<<<<
+lines exactly as they are in the file, enough of them to be found only once
+====
+the lines that take their place
+>>>>
+Nothing before, between or after them. As few and as small as the change needs; everything else stays as it is."""
 PROMPT = """You make and change web pages that are one HTML file each: whatever the user describes, whether a game, a tool, a simulation, a drawing, an invitation or a chart.
 
 Asked to MAKE one, reply with the file and nothing else, from <!DOCTYPE html> to </html>: no word before or after it, no code fence.
@@ -45,13 +52,7 @@ Asked to MAKE one, reply with the file and nothing else, from <!DOCTYPE html> to
 - Check in your head that every name is defined before it is used and every button does something.
 - Compact code, no comments, at most about 250 lines: spend them on what the user sees and does.
 
-Asked to CHANGE one, you get the file and what the user wants. Reply only with the pieces to replace, each written exactly so:
-<<<<
-lines exactly as they are in the file, enough of them to be found only once
-====
-the lines that take their place
->>>>
-Nothing before, between or after them. As few and as small as the change needs; everything else stays as it is. All CSS and JavaScript stay inside the file, nothing is loaded from elsewhere but the user's own files the request lists, by the addresses given there. When most of the file has to change, reply with the whole new file instead, from <!DOCTYPE html> to </html>."""
+Asked to CHANGE one, you get the file and what the user wants. """ + PIECES + """ All CSS and JavaScript stay inside the file, nothing is loaded from elsewhere but the user's own files the request lists, by the addresses given there. When most of the file has to change, reply with the whole new file instead, from <!DOCTYPE html> to </html>."""
 PIECE = re.compile(r"<<<<+[^\n]*\n(.*?)\n?====+[^\n]*\n(.*?)\n?>>>>+", re.S)
 # Beside the finished page, not in its file: it loads itself again after a change and tells what breaks.
 WATCH = """<script>(()=>{const tell=m=>navigator.sendBeacon("/broken?NAME",String(m).slice(0,400));
@@ -326,19 +327,19 @@ def _bring(text: str) -> list[str]:
     return names
 
 
-def _bare(text: str) -> str:
+def _bare(text: str, last: str = "</html>") -> str:
     """The file alone, without a fence or words around it."""
     start = re.search(r"(?i)<!doctype|<html|<svg", text)
-    end = text.lower().rfind("</html>")
-    return text[start.start() if start else 0:end + 7 if end > 0 else None].strip() + "\n"
+    end = text.lower().rfind(last)
+    return text[start.start() if start else 0:end + len(last) if end > 0 else None].strip() + "\n"
 
 
-def changed(text: str, reply: str) -> str | None:
+def changed(text: str, reply: str, last: str = "</html>") -> str | None:
     """`text` with the reply's pieces in place; None when one of them is not to be found."""
     pieces = PIECE.findall(reply)
     if not pieces:
-        whole = _bare(reply)
-        return whole if "</html>" in whole.lower() else None
+        whole = _bare(reply, last)
+        return whole if last in whole.lower() else None
     for old, new in pieces:
         if not old.strip():
             return None
@@ -351,67 +352,64 @@ def changed(text: str, reply: str) -> str | None:
     return text
 
 
-_writer, _ready, _leave = None, None, None  # the model that writes, its process being started, when it goes
+class Writer:
+    """A model that writes with a prompt of its own, on its own conversation beside the task's."""
+
+    def __init__(self, prompt: str):
+        self.prompt, self.model, self.ready, self.going = prompt, None, None, None
+
+    def wake(self, like, effort: str | None = None, name: str = ""):
+        """The model (`name`, or the task's own). Its process starts now and stays for a while after the last piece:
+        what was made is mostly changed right away."""
+        import asyncio
+        from freefall.providers import get_provider
+        name = name or like.name
+        if self.model is None or self.model.name != name:
+            self.leave()
+            self.model = get_provider(name, None)
+            if hasattr(self.model, "warm"):
+                self.model.effort, self.model.workdir = effort, like.workdir
+                self.ready = asyncio.ensure_future(self.model.warm(self.prompt) if name.startswith("claude-cli:") else self.model.warm())
+        if self.going:
+            self.going.cancel()
+        self.going = asyncio.get_running_loop().call_later(KEPT_S, self.leave)
+        return self.model
+
+    def leave(self) -> None:
+        """Its processes end."""
+        from freefall.providers import claude_cli
+        for talk in (getattr(self.model, "_talk", None), getattr(self.model, "_spare", None)):
+            if talk:
+                claude_cli._kill(talk.proc)
+        self.model = self.ready = None
+
+    async def write(self, provider, ask: str, tell, images=()) -> str:
+        """The model's reply, piece by piece to `tell`."""
+        from freefall.types import Message
+        reply = ""
+        if provider is self.model and self.ready:
+            await self.ready
+        async for piece in provider.stream([Message("system", self.prompt), Message("user", ask)], images=images, max_tokens=16000):
+            reply += piece
+            tell(piece)
+        return reply
 
 
-def writer(like, effort: str | None = None, name: str = ""):
-    """The model that writes pages (`name`, or the task's own), on its own conversation beside the task's. Its process
-    starts now and stays for a while after the last page: what was made is mostly changed right away."""
-    global _writer, _ready
-    import asyncio
-    from freefall.providers import get_provider
-    name = name or like.name
-    if _writer is None or _writer.name != name:
-        leave()
-        _writer = get_provider(name, None)
-        if hasattr(_writer, "warm"):
-            _writer.effort, _writer.workdir = effort, like.workdir
-            _ready = asyncio.ensure_future(_writer.warm(PROMPT) if name.startswith("claude-cli:") else _writer.warm())
-    _stay()
-    return _writer
+_pages = Writer(PROMPT)
+writer = _pages.wake
 
 
-def _stay() -> None:
-    global _leave
-    import asyncio
-    if _leave:
-        _leave.cancel()
-    _leave = asyncio.get_running_loop().call_later(KEPT_S, leave)
+_making = None  # what is being written; it goes on when the user speaks up meanwhile
 
 
-def leave() -> None:
-    """The writer's processes end."""
-    global _writer, _ready
-    from freefall.providers import claude_cli
-    for talk in (getattr(_writer, "_talk", None), getattr(_writer, "_spare", None)):
-        if talk:
-            claude_cli._kill(talk.proc)
-    _writer = _ready = None
-
-
-async def _write(provider, ask: str, tell):
-    """The model's reply, piece by piece to `tell`."""
-    from freefall.types import Message
-    reply = ""
-    if provider is _writer and _ready:
-        await _ready
-    async for piece in provider.stream([Message("system", PROMPT), Message("user", ask)], max_tokens=16000):
-        reply += piece
-        tell(piece)
-    return reply
-
-
-_making = None  # the page being written; it goes on when the user speaks up meanwhile
-
-
-async def run(line: re.Match, request: str, provider, step, show, spoken_to=lambda: False) -> tuple[str, str]:
-    """As _run. When the user says something while it is written (`spoken_to`), the writing goes on by itself
+async def going_on(work, spoken_to=lambda: False):
+    """When the user says something while it is written (`spoken_to`), the writing goes on by itself
     and the next line about it waits for its end; when the user stops the task, it stops."""
     import asyncio
     global _making
     if _making and not _making.done():
         await asyncio.wait({_making})
-    work = _making = asyncio.ensure_future(_run(line, request, provider, step, show))
+    work = _making = asyncio.ensure_future(work)
     work.add_done_callback(lambda w: w.cancelled() or w.exception())  # nobody may be waiting for it any more
     try:
         return await asyncio.shield(work)
@@ -419,6 +417,10 @@ async def run(line: re.Match, request: str, provider, step, show, spoken_to=lamb
         if not spoken_to():
             work.cancel()
         raise
+
+
+async def run(line: re.Match, request: str, provider, step, show, spoken_to=lambda: False) -> tuple[str, str]:
+    return await going_on(_run(line, request, provider, step, show), spoken_to)
 
 
 async def _run(line: re.Match, request: str, provider, step, show) -> tuple[str, str]:
@@ -479,7 +481,7 @@ async def _run(line: re.Match, request: str, provider, step, show) -> tuple[str,
                 tell(piece)
             await asyncio.to_thread(show, _address(page))
             try:
-                reply = await _write(provider, ask, grow)
+                reply = await _pages.write(provider, ask, grow)
             finally:  # also when the user has stopped it: the browser is not left waiting
                 page.text = _bare(page.text) if "</html>" in page.text.lower() else page.text
                 page.add(done=True)
@@ -507,9 +509,9 @@ async def _run(line: re.Match, request: str, provider, step, show) -> tuple[str,
 
 async def _change(page: Page, provider, ask: str, tell) -> None:
     ask = f"{ask}\n\nThe file:\n{page.text}"
-    text = changed(page.text, await _write(provider, ask, tell))
+    text = changed(page.text, await _pages.write(provider, ask, tell))
     if not text:  # a piece was not copied exactly: once more, whole
-        text = changed(page.text, await _write(provider, ask + "\n\nReply with the whole new file this time, not with pieces.", tell))
+        text = changed(page.text, await _pages.write(provider, ask + "\n\nReply with the whole new file this time, not with pieces.", tell))
     if not text:
         raise OSError("the change could not be made; say it in other words")
     page.put(text)

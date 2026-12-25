@@ -56,8 +56,7 @@ class Typist(WindowsBackend):
         text = text.replace("\r\n", "\n")
         exe = winapps._exe(winapps._pid(self.into))
         if len(text) >= PASTE_FROM and exe not in NO_PASTE and self.clipboard.lend(text):
-            for key, up in (("control", False), ("v", False), ("v", True), ("control", True)):
-                self._dispatch(self._vk_inputs(VK_NAMES[key], up=up))
+            self.chord("control", "v")
             self.taken()
             return None
         for at in range(0, len(text), BURST):
@@ -66,6 +65,11 @@ class Typist(WindowsBackend):
             self._burst(text[at:at + BURST], exe)
         self.taken()
         return None
+
+    def chord(self, *names: str) -> None:
+        for up in (False, True):
+            for name in reversed(names) if up else names:
+                self._dispatch(self._vk_inputs(VK_NAMES[name], up=up))
 
     def _burst(self, part: str, exe: str) -> None:
         if self.into and not winapps.same_app(self.into):
@@ -109,9 +113,18 @@ class Typist(WindowsBackend):
             k.CloseHandle(handle)
 
 
+def on_white(image):
+    from PIL import Image
+    if image.mode != "RGBA":
+        return image.convert("RGB")
+    flat = Image.new("RGB", image.size, "white")
+    flat.paste(image, mask=image.getchannel("A"))
+    return flat
+
+
 class Clipboard:
     """The clipboard, borrowed for one paste and given back."""
-    TEXT, MOVEABLE = 13, 2
+    TEXT, PICTURE, FILES, MOVEABLE = 13, 8, 15, 2
     PLAIN = {13, 1, 7, 16}  # text in its three forms, and its language
 
     def __init__(self):
@@ -123,7 +136,9 @@ class Clipboard:
         # Kept out of the clipboard history (Win+V) and of the user's other devices.
         self.private = [self.u.RegisterClipboardFormatW(name) for name in (
             "ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard")]
-        self.rich = {self.u.RegisterClipboardFormatW(name) for name in ("HTML Format", "Rich Text Format")}
+        self.png = self.u.RegisterClipboardFormatW("PNG")
+        self.whole = {self.TEXT, self.PICTURE, self.FILES, self.png} | {self.u.RegisterClipboardFormatW(name) for name in (
+            "HTML Format", "Rich Text Format", "Preferred DropEffect")}
         self.lock, self.kept, self.mine, self.timer = threading.Lock(), None, None, None
 
     def _open(self) -> bool:
@@ -134,17 +149,17 @@ class Clipboard:
         return False
 
     def _read(self) -> dict[int, bytes] | None:
-        """What the clipboard holds; None when that cannot be put back (a picture, files)."""
+        """What the clipboard holds; None when that cannot be put back."""
         held, form = {}, 0
         while form := self.u.EnumClipboardFormats(form):
-            if form == self.TEXT or form in self.rich:
+            if form in self.whole:
                 handle = self.u.GetClipboardData(form)
                 at = self.k.GlobalLock(handle) if handle else None
                 if not at:
                     return None
                 held[form] = ctypes.string_at(at, self.k.GlobalSize(handle))
                 self.k.GlobalUnlock(handle)
-            elif form in (2, 3, 8, 14, 15, 17):  # pictures, files
+            elif form in (3, 14):  # a drawing of an older kind
                 return None
         return held
 
@@ -171,6 +186,17 @@ class Clipboard:
             return True
 
     def lend(self, text: str) -> bool:
+        return self._lend({self.TEXT: text.replace("\n", "\r\n").encode("utf-16-le") + b"\0\0"})
+
+    def lend_picture(self, image) -> bool:
+        """`image`: PIL's. See-through where the program understands that, on white where not."""
+        import io
+        flat, png = io.BytesIO(), io.BytesIO()
+        on_white(image).save(flat, "BMP")
+        image.save(png, "PNG", compress_level=1)
+        return self._lend({self.PICTURE: flat.getvalue()[14:], self.png: png.getvalue()}, must=True)
+
+    def _lend(self, what: dict[int, bytes], must: bool = False) -> bool:
         with self.lock:
             if self.timer:
                 self.timer.cancel()
@@ -179,10 +205,9 @@ class Clipboard:
             try:
                 if self.kept is None or self.u.GetClipboardSequenceNumber() != self.mine:
                     self.kept = self._read()
-                    if self.kept is None:
+                    if self.kept is None and not must:
                         return False
-                self._put({self.TEXT: text.replace("\n", "\r\n").encode("utf-16-le") + b"\0\0",
-                           **{form: bytes(4) for form in self.private}})
+                self._put({**what, **{form: bytes(4) for form in self.private}})
             finally:
                 self.u.CloseClipboard()
             self.mine = self.u.GetClipboardSequenceNumber()

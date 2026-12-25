@@ -114,6 +114,9 @@ MAX_TYPE_CHARS = 2_000
 MAX_POINT_CHARS = 200
 MAX_OPEN_CHARS = 200
 MAX_STROKE_CHARS = 2_000  # a paint line with its points, a files line with its paths
+# Lines that are written as `open`, but say at length what is to be made, moved or remembered.
+LONG_OPEN = ("paint ", "files ", "edit ", "make page ", "change page ", "write music ", "change music ", "draw picture ", "change picture ",
+             "write document ", "change document ", "routine ", "remind ")
 MAX_LABEL_CHARS = 120
 MAX_ELEMENT_ID = 100_000
 _ELEMENT = re.compile(r"#(\d{1,6})\b(.*)$", re.S)
@@ -385,17 +388,35 @@ def parse_line(
             to = named.pop()  # written without its "to"
         paths = " | ".join(named) + (f" > {to}" if to else "")
         s = f'open "files {do[1]} {re.sub(chr(92) * 4, "/", paths).replace(chr(92), "/")}"'
+    elif care := re.fullmatch(r'(uninstall|startup off|startup on|stop program) "([^"]+)"', s):
+        s = f'open "care {care[1].removesuffix(" program")} {care[2]}"'
+    elif does := re.fullmatch(r'(?:open "(?:contents of )?(?:a |the )?)?(clean ?up|empty (?:the )?recycle bin|wifi password|virus scan)"?', s):
+        s = f'open "care {"empty bin" if does[1].startswith("empty") else "clean up" if does[1].startswith("clean") else does[1]}"'
     elif shot := re.fullmatch(r'save screenshot(?: to| as)? "([^"]+)"', s):
         s = f'open "files save screenshot {re.sub(chr(92) * 4, "/", shot[1]).replace(chr(92), "/")}"'
     elif tidy := re.fullmatch(r'arrange (?:windows|((?:"[^"]+"[ ,]*)+?)(?: (?:to )?(full|left|right|(?:top|bottom)(?: left| right)?))?)', s):
         names = " | ".join(re.findall(r'"([^"]+)"', tidy[1] or ""))
         s = f'open "arrange {names} > {tidy[2]}"' if tidy[2] else f'open "arrange windows {names}'.rstrip() + '"'
+    elif again := re.fullmatch(r'remind "(.+)" (every .+|(?:weekdays|weekends|\w+day)\b.+)', s):  # Windows' own list knows no such times
+        s = "open " + quote(f"routine {again[2].strip()} | hatırlat: {again[1]}")
     elif due := re.fullmatch(r'remind (?:(off|list)|"(.+)" ((?:in|at|daily) [\d.,:T -]+?)(?: min(?:ute)?s?)?)', s):
         s = f'open "remind {due[1] or due[3] + " " + due[2]}"'
+    elif every := re.fullmatch(r'(routine|remind|desk) (list|off)(?: "?(?:all|everything)"?)?', s):
+        s = f'open "{every[1]} {every[2]}"'
+    elif at := re.fullmatch(r'routine (?:(list|off)|off "?([^"]+)"?|"(.+)" (.+))', s, re.S):
+        s = "open " + quote(f"routine {at[1] or (at[2] and 'off ' + at[2]) or at[4].strip() + ' | ' + ' '.join(at[3].split())}")
     elif page := re.fullmatch(r'(make|change page):? "(.+)"', s, re.S):
         # A path first: what follows its backslashes is no line break.
         said = re.sub(r'(?:\b[A-Za-z]:|~)(?:\\+[^\\/:*?"<>|]+)+', lambda m: re.sub(r"\\+", "/", m[0]), page[2])
         s = f'open "{page[1].split()[0]} page {" ".join(said.replace(chr(92) + "n", " ").split())}"'
+    elif tune := re.fullmatch(r'(change )?music:? "(.+)"', s, re.S):
+        s = "open " + quote(f"{'change' if tune[1] else 'write'} music {' '.join(tune[2].replace(chr(92) + 'n', ' ').split())}")
+    elif desk := re.fullmatch(r'desk (?:(list)|(save|open|delete) "(.+)")', s):
+        s = "open " + quote("desk " + (desk[1] or f"{desk[2]} {desk[3].strip()}"))
+    elif paper := re.fullmatch(r'(change )?document:? "(.+)"', s, re.S):
+        s = "open " + quote(f"{'change' if paper[1] else 'write'} document {' '.join(paper[2].replace(chr(92) + 'n', ' ').split())}")
+    elif art := re.fullmatch(r'(change )?picture ?(here(?: \d+ ?x ?\d+)?|by hand(?: \d+){4})?:? "(.+)"', s, re.S):
+        s = "open " + quote(f"{'change' if art[1] else 'draw'} picture {art[2] + ' ' if art[2] else ''}{' '.join(art[3].replace(chr(92) + 'n', ' ').split())}")
     elif edit := re.fullmatch(r'edit ((?:"[^"]+"[ ,]*)+):? ?([^":].*)', s, re.S):
         paths = re.sub(r"[\\/]+", "/", " | ".join(re.findall(r'"([^"]+)"', edit[1])))
         s = "open " + quote(f"edit {paths} > {edit[2]}")
@@ -406,6 +427,8 @@ def parse_line(
         s = 'open "files undo"'
     elif play := re.fullmatch(r'play (newest )?"(.+)"', s):
         s = f'open "play video {play[1] or ""}{play[2]}"'
+    elif s == "forget all":
+        s = 'open "forget all"'
     elif to := re.fullmatch(r'(scroll to|remember|forget|clipboard) "(.+)"', s):
         s = f'open "{to[1]} {to[2]}"'
     m = re.match(r"([A-Za-z_]+)\b(.*)$", s)
@@ -474,7 +497,7 @@ def parse_line(
         if verb == "open" and text.startswith("clipboard ") and len(text) <= MAX_TYPE_CHARS:
             return Command(verb, {"text": text}, raw, index)  # lines of its own are part of it
         if verb == "open":
-            if not (text.strip() and len(text) <= (MAX_STROKE_CHARS if text.startswith(("paint ", "files ", "edit ", "make page ", "change page ")) else MAX_OPEN_CHARS) and text.isprintable()):
+            if not (text.strip() and len(text) <= (MAX_STROKE_CHARS if text.startswith(LONG_OPEN) else MAX_OPEN_CHARS) and text.isprintable()):
                 return bad(f"open needs an app, folder or link (1-{MAX_OPEN_CHARS} printable chars)")
             if error := link_error(text):
                 return bad(error)
