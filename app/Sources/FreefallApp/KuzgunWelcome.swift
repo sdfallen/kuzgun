@@ -38,7 +38,9 @@ struct WelcomeView: View {
             }
             .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(P.surface))
             .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card).stroke(P.hairline, lineWidth: 1))
-            Text(whatIsSent).font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+            if modelReady {  // who receives the screen depends on the model
+                Text(whatIsSent).font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Spacer()
                 Button("Anladım, başla") {
