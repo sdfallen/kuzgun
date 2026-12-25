@@ -64,3 +64,20 @@ private func firstLaunch(_ suite: String) throws -> (AppState, UserDefaults) {
     let ready = try await settled()
     #expect(choosing != ready)
 }
+
+/// "Başka model" on the welcome page and the menu open these.
+@MainActor
+@Test(arguments: ["settings", "history", "disclosure"])
+func theOtherWindowsOpen(name: String) async throws {
+    let suite = "io.github.sdfallen.kuzgun.windows-tests.\(name)"
+    let (state, store) = try firstLaunch(suite)
+    defer { store.removePersistentDomain(forName: suite) }
+    let window = AppWindows.make(name, state: state)
+    defer { window.orderOut(nil) }
+    let view = try #require(window.contentViewController?.view)
+    for _ in 0..<20 {
+        try await Task.sleep(for: .milliseconds(10))
+        view.layoutSubtreeIfNeeded()
+    }
+    #expect(view.frame.width > 200 && view.frame.height > 200)
+}

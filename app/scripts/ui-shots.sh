@@ -34,12 +34,17 @@ shot_sheet() {  # theme
 }
 
 shot_window() {  # name theme
-  "$APP" --shot "$1" --theme "$2" --frame-file "$FRAME" >/dev/null 2>&1 &
+  : > "$FRAME"
+  "$APP" --shot "$1" --theme "$2" --frame-file "$FRAME" >"$FRAME.log" 2>&1 &
   pid=$!
-  sleep 2.5
-  screencapture -x -o -l "$(cat "$FRAME")" "$OUT/$1-$2.png"
-  wait "$pid" 2>/dev/null || true
-  echo "$OUT/$1-$2.png"
+  n=0
+  while [ ! -s "$FRAME" ] && [ "$n" -lt 100 ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; n=$((n + 1)); done
+  sleep 1
+  # One window without a picture must not cost the others theirs.
+  screencapture -x -o -l "$(cat "$FRAME")" "$OUT/$1-$2.png" || echo "no picture of $1 (waited $n tenths): $(tail -5 "$FRAME.log")"
+  code=0
+  wait "$pid" 2>/dev/null || code=$?
+  echo "$OUT/$1-$2.png (exit $code)"
 }
 
 if [ "$WHAT" = overlay ] || [ "$WHAT" = all ]; then
