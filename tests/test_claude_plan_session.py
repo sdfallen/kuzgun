@@ -53,6 +53,11 @@ def test_one_claude_serves_the_session_and_ends_with_it(monkeypatch):
         await s.warm_provider()
         b = s.brain(planning=True)
         assert s.brain(planning=True).provider is b.provider
+        s.job = asyncio.create_task(asyncio.sleep(60))  # the next task is already asking
+        s.rest_soon(b)
+        assert s.resting is None
+        s.job.cancel()
+        await asyncio.gather(s.job, return_exceptions=True)
         s.rest_soon(b)
         await s.resting
         await s.close()
@@ -65,13 +70,19 @@ def test_one_claude_serves_the_session_and_ends_with_it(monkeypatch):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the Mac's install folders and file modes")
-def test_claude_is_found_without_a_shell_path(monkeypatch, tmp_path):
+@pytest.mark.parametrize("installer", ["official", "npm"])
+def test_claude_is_found_without_a_shell_path(monkeypatch, tmp_path, installer):
     """An app opened from the Finder gets /usr/bin:/bin:/usr/sbin:/sbin."""
-    folder = tmp_path / ".npm-global" / "bin"
+    folder = tmp_path / (".local" if installer == "official" else ".npm-global") / "bin"
     folder.mkdir(parents=True, mode=0o755)
     exe = folder / "claude"
-    exe.write_text("#!/bin/sh\n")
-    exe.chmod(stat.S_IRWXU)
+    # install.sh leaves a link to the version it downloaded
+    real = tmp_path / ".local/share/claude/versions/2.1.0" if installer == "official" else exe
+    real.parent.mkdir(parents=True, mode=0o755, exist_ok=True)
+    real.write_text("#!/bin/sh\n")
+    real.chmod(stat.S_IRWXU)
+    if real != exe:
+        exe.symlink_to(real)
     monkeypatch.setattr(claude_cli.Path, "home", lambda: tmp_path)
     monkeypatch.setenv("PATH", os.pathsep.join(["/usr/bin", "/bin"]))
     assert claude_cli.find_claude() == str(exe)

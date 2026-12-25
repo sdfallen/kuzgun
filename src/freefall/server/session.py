@@ -999,9 +999,13 @@ class Session:
         return self.talking[spec]
 
     def rest_soon(self, b):
-        """After a task: the next one's Claude process starts now, not when it is asked."""
-        if not self.closing:
-            self.resting = asyncio.create_task(self.rest(b))
+        """After a task: the next one's Claude process starts now, not when it is asked.
+        Not when the next task is already running: the conversation is in use."""
+        if self.closing or (self.job and not self.job.done()):
+            return
+        if self.resting:
+            self.resting.cancel()  # two at once would each start a process, and one be lost
+        self.resting = asyncio.create_task(self.rest(b))
 
     async def rest(self, b):
         try:
