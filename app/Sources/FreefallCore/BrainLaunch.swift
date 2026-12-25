@@ -40,6 +40,10 @@ public enum BrainLaunch {
         return requested
     }
 
+    /// The user's own Claude Code, which they installed and signed in to
+    /// themselves. Kuzgun starts it and never offers the sign-in.
+    public static let claudePlan = "Claude plan"
+
     public static let providers: [Provider] = [
         Provider(name: "OpenRouter", vendor: "openrouter", keyAccount: "OPENROUTER_API_KEY",
                  defaultModel: "anthropic/claude-haiku-5.5", keyHint: "One key for many models: openrouter.ai/keys"),
@@ -55,6 +59,8 @@ public enum BrainLaunch {
                  defaultModel: "qwen3-vl:4b-instruct", keyHint: "Runs on this Mac with Ollama, no key needed"),
         Provider(name: ChatGPTPlan.providerName, vendor: "chatgpt", keyAccount: nil,
                  defaultModel: "default", keyHint: "Uses your own Codex CLI (codex login), no API key"),
+        Provider(name: claudePlan, vendor: "claude-cli", keyAccount: nil,
+                 defaultModel: "claude-haiku-5-5", keyHint: "Uses your own Claude Code (claude), no API key"),
         Provider(name: "Demo", vendor: "fake", keyAccount: nil,
                  defaultModel: "demo", keyHint: "A scripted model for a first look: no key, no network"),
     ]

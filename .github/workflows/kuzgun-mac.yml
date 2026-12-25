@@ -31,7 +31,6 @@ jobs:
         run: swift build --package-path app
       - name: Pictures of the windows
         # A picture that fails must not hide the tests' answer.
-        continue-on-error: true
         run: |
           mkdir -p shots .scratch/ui
           sips -s format png app/Resources/AppIcon.icns --out shots/icon.png || true

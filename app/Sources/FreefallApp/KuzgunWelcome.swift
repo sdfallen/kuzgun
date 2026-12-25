@@ -20,11 +20,17 @@ struct WelcomeView: View {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 56, height: 56).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Kuzgun").font(.system(size: 22, weight: .semibold))
-                    Text("Sen yaz, o yapsın. Başlamadan üç küçük iş var.").font(T.body).foregroundStyle(P.ink2)
+                    Text("Sen yaz, o yapsın. Başlamadan bir yapay zekâ seç, iki de izin ver.").font(T.body).foregroundStyle(P.ink2)
                 }
             }
             VStack(spacing: 0) {
-                row("Yapay zekâ", modelReady ? "Hazır: \(state.provider)" : modelNeeds, ok: modelReady) { modelActions }
+                if modelReady {
+                    row("Yapay zekâ", "Hazır: \(state.provider)", ok: true) { EmptyView() }
+                } else {
+                    row("Claude", claudeNeeds, ok: false) { claudeActions }
+                    Divider()
+                    row("ChatGPT", chatgptNeeds, ok: false) { chatgptActions }
+                }
                 Divider()
                 row("Ekranı görme", "Ne yaptığını görebilmesi için. Mac, izinden sonra Kuzgun'u yeniden açmanı isteyebilir.",
                     ok: permissions.screen) {
@@ -41,7 +47,12 @@ struct WelcomeView: View {
             if modelReady {  // who receives the screen depends on the model
                 Text(whatIsSent).font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
+            HStack(spacing: 14) {
+                if !modelReady {
+                    Text("Yapay zekâlardan biri yeter.").font(T.callout).foregroundStyle(P.ink2)
+                    Button("Tekrar bak") { state.checkAgentAccounts() }.buttonStyle(LinkButton())
+                }
+                Button("Başka model") { openSettings() }.buttonStyle(LinkButton())
                 Spacer()
                 Button("Anladım, başla") {
                     state.acceptDisclosure()
@@ -58,12 +69,34 @@ struct WelcomeView: View {
         .frame(width: 520)
         .onAppear {
             permissions.poll()
-            if state.chatgptSignIn == .unchecked { state.checkChatGPTPlan() }
+            if state.agentAccounts.isEmpty { state.checkAgentAccounts() }
         }
         .onDisappear { permissions.stopPolling() }
     }
 
-    private var modelNeeds: String {
+    private var claudeNeeds: String {
+        switch state.agentAccounts[.claude] {
+        case nil, .checking?: return "Claude Code aranıyor…"
+        case .signedIn?:
+            return "Kendi Claude Code'unu kullanır, planının hakkından düşer. "
+                + "Anthropic'in kuralı bunu açıkça yazmıyor, hesabına kısıtlama gelebilir."
+        case .missing?: return "Claude planınla çalışır. Önce Claude Code'u kur ve içinde giriş yap."
+        default: return "Claude Code'da giriş yapılmamış. Terminal'de claude yazıp gir, sonra Tekrar bak."
+        }
+    }
+
+    @ViewBuilder private var claudeActions: some View {
+        switch state.agentAccounts[.claude] {
+        case nil, .checking?: ProgressView().controlSize(.small)
+        case .signedIn?: Button("Kullan") { state.useClaudePlan() }.buttonStyle(SecondaryButton())
+        case .missing?:
+            Button("Nasıl kurulur") { NSWorkspace.shared.open(URL(string: "https://code.claude.com/docs/en/setup")!) }
+                .buttonStyle(SecondaryButton())
+        default: EmptyView()
+        }
+    }
+
+    private var chatgptNeeds: String {
         switch state.chatgptSignIn {
         case .unchecked: return "Codex aranıyor…"
         case .missing: return "ChatGPT planınla çalışır. Bunun için Mac'inde Codex kurulu olmalı."
@@ -72,27 +105,23 @@ struct WelcomeView: View {
         }
     }
 
-    @ViewBuilder private var modelActions: some View {
+    @ViewBuilder private var chatgptActions: some View {
         if case .waiting = state.chatgptSigningIn {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Button("Vazgeç") { state.cancelChatGPTSignIn?() }.buttonStyle(LinkButton())
             }
         } else {
-            VStack(alignment: .trailing, spacing: 6) {
-                switch state.chatgptSignIn {
-                case .unchecked:
-                    ProgressView().controlSize(.small)
-                case .missing:
-                    Button("Codex'i kur") { NSWorkspace.shared.open(URL(string: "https://github.com/openai/codex")!) }
-                        .buttonStyle(SecondaryButton())
-                    Button("Tekrar bak") { state.checkChatGPTPlan() }.buttonStyle(LinkButton())
-                case .chatgpt:
-                    Button("Kullan") { state.setUseChatGPTPlan(true) }.buttonStyle(SecondaryButton())
-                default:
-                    Button("Giriş yap") { state.signInToChatGPT() }.buttonStyle(SecondaryButton())
-                }
-                Button("Başka model") { openSettings() }.buttonStyle(LinkButton())
+            switch state.chatgptSignIn {
+            case .unchecked:
+                ProgressView().controlSize(.small)
+            case .missing:
+                Button("Codex'i kur") { NSWorkspace.shared.open(URL(string: "https://github.com/openai/codex")!) }
+                    .buttonStyle(SecondaryButton())
+            case .chatgpt:
+                Button("Kullan") { state.setUseChatGPTPlan(true) }.buttonStyle(SecondaryButton())
+            default:
+                Button("Giriş yap") { state.signInToChatGPT() }.buttonStyle(SecondaryButton())
             }
         }
     }
@@ -123,5 +152,15 @@ struct WelcomeView: View {
             if !ok { actions() }
         }
         .padding(14)
+    }
+}
+
+extension AppState {
+    /// Plan with the Claude Code the user signed in to. Chosen by a click
+    /// only, never picked for them (ModelChoice.firstWorking leaves it out).
+    func useClaudePlan() {
+        provider = BrainLaunch.claudePlan
+        model = BrainLaunch.provider(named: provider).defaultModel
+        brainSettingsChanged()
     }
 }

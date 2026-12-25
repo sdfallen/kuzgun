@@ -1730,6 +1730,23 @@ class Brain:
             or (self.frame_ready and frame is not None and not self.frame_ready(frame))
         )
 
+    def planner_prompt(self, table: bool = False) -> str:
+        """The system prompt of a turn. table: this turn lists the app's elements."""
+        return self.system or system_prompt(
+            self.space,
+            pointer=self.pointer is not None and not self.cfg.guide,
+            # The Windows app keeps one system prompt for every turn: a planner
+            # process warmed with it is thrown away when the prompt changes.
+            elements=table or (self.cfg.windows_open and self.elements is not None),
+            guide=self.cfg.guide,
+            platform=self.cfg.platform,
+            language=self.cfg.language,
+            app_client=self.cfg.app_client,
+            windows_open=self.cfg.windows_open,
+            draw=self.cfg.draw,
+            draw_visible=self.cfg.draw_visible,
+        )
+
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
         frames = self.ring.latest(self.cfg.frames_per_turn)
@@ -1794,20 +1811,7 @@ class Brain:
         self.feedback = []
         images = list(frames) + self.extra_images
         self.extra_images = []
-        prompt = self.system or system_prompt(
-            self.space,
-            pointer=self.pointer is not None and not self.cfg.guide,
-            # The Windows app keeps one system prompt for every turn: a planner
-            # process warmed with it is thrown away when the prompt changes.
-            elements=bool(table) or (self.cfg.windows_open and self.elements is not None),
-            guide=self.cfg.guide,
-            platform=self.cfg.platform,
-            language=self.cfg.language,
-            app_client=self.cfg.app_client,
-            windows_open=self.cfg.windows_open,
-            draw=self.cfg.draw,
-            draw_visible=self.cfg.draw_visible,
-        )
+        prompt = self.planner_prompt(bool(table))
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "

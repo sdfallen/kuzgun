@@ -48,8 +48,7 @@ enum Shots {
             w.backgroundColor = .clear
             w.contentView = host
         case "welcome-ready":  // signed in: the page also names who receives the screen
-            state.chatgptSignIn = .chatgpt
-            state.provider = ChatGPTPlan.providerName
+            state.useClaudePlan()
             w = AppWindows.make("welcome", state: state)
         case "pill", "pill-working":
             state.label = name == "pill" ? .idle : .working
@@ -94,6 +93,7 @@ enum Shots {
         let s = AppState.shared
         s.keyIsSaved = { _ in true }  // the sample has a working model: no Keychain read, no offer
         s.chatgptSignIn = .missing  // and the Codex CLI is never run for a shot
+        s.agentAccounts = [.claude: .signedIn]  // nor is any other
         s.status = .connected
         s.label = .waiting
         s.mode = .background

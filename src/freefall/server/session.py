@@ -52,6 +52,9 @@ GUIDE_HISTORY = 6  # earlier question/answer pairs a Guide follow-up sees
 # Planners with a local process to start before the first request (Codex's
 # app-server). HTTP providers already reuse one pooled connection.
 WARM_VENDORS = {"chatgpt", "codex"}
+# Planners that are one process holding a conversation: the session keeps one
+# for all its tasks, has the next task's process waiting, and ends it.
+TALKING_VENDORS = {"claude-cli"}
 TASK_HISTORY = 6  # earlier requests and how they ended, for follow-ups ("that game", "under that")
 HISTORY_TTL_S = 30 * 60  # an earlier task is context for half an hour
 MAX_MEMORY_CHARS = 2000
@@ -315,6 +318,9 @@ class Session:
         # It only transcribes: nothing is planned or run before the release.
         self.early = None
         self.warming = None  # the chosen provider getting ready (warm_provider)
+        self.talking = {}  # spec -> the session's one provider of TALKING_VENDORS
+        self.resting = None  # the next task's process starting (rest)
+        self.closing = False
         self.display = 0
         self.live = None
         # Live start attempts so far: a late stop of an older Live reports its
@@ -505,7 +511,7 @@ class Session:
             **({"owner_proof": self.owner_proof} if self.owner_proof else {}),
         )
         await self.emit("computer.label.updated", label=self.status)
-        if self.warming is None and split_spec(self.cfg.provider)[0] in WARM_VENDORS:
+        if self.warming is None and split_spec(self.cfg.provider)[0] in WARM_VENDORS | TALKING_VENDORS:
             self.warming = asyncio.create_task(self.warm_provider())
 
     async def warm_provider(self):
@@ -515,7 +521,10 @@ class Session:
         process starts; nothing about the screen is sent. Any failure is left
         for the first request to report, as before."""
         try:
-            await get_provider(self.cfg.provider, self.cfg).warm()
+            if split_spec(self.cfg.provider)[0] in TALKING_VENDORS:
+                await self.planner(self.cfg.provider).warm(self.brain().planner_prompt())
+            else:
+                await get_provider(self.cfg.provider, self.cfg).warm()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -981,6 +990,25 @@ class Session:
 
         return get_pointer(self.cfg.pointer, self.cfg)
 
+    def planner(self, spec):
+        """The provider that writes a task's lines."""
+        if split_spec(spec)[0] not in TALKING_VENDORS:
+            return get_provider(spec, self.cfg)
+        if spec not in self.talking:
+            self.talking[spec] = get_provider(spec, self.cfg)
+        return self.talking[spec]
+
+    def rest_soon(self, b):
+        """After a task: the next one's Claude process starts now, not when it is asked."""
+        if not self.closing:
+            self.resting = asyncio.create_task(self.rest(b))
+
+    async def rest(self, b):
+        try:
+            await b.provider.rest(b.planner_prompt())
+        except Exception as exc:
+            log(f"provider rest skipped: {type(exc).__name__}")
+
     def brain(self, provider=None, decider=None, planning=False, model=None):
         """planning=True: the provider writes the lines (a task), not the owner (`act`).
         model: a provider object to use instead of building one (instant commands)."""
@@ -996,7 +1024,7 @@ class Session:
         sink.held.keys = list(self.state.get("held", []))
         guide = self.mode == "guide"
         b = SessionBrain(
-            provider=model or get_provider(provider or cfg.provider, cfg),
+            provider=model or self.planner(provider or cfg.provider),
             decider=decision,
             ring=self.ring,
             executor=sink,
@@ -1145,6 +1173,8 @@ class Session:
         if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
             b.recording = Recording(t.title, self.target_app)
         self.job = asyncio.create_task(self.plan(b, t, routine))
+        if b.provider in self.talking.values():
+            self.job.add_done_callback(lambda _: self.rest_soon(b))
         return self.describe(t)
 
     def note_frames_held(self, reason):
@@ -1699,6 +1729,7 @@ class Session:
             await self.publish_tasks()
 
     async def close(self):
+        self.closing = True
         async with AsyncExitStack() as cleanup:
             if self.telemetry:
                 cleanup.callback(self.telemetry.close)
@@ -1711,6 +1742,10 @@ class Session:
                 with suppress(asyncio.CancelledError):
                     await self.warming
             await self.stop(False)
+            if self.resting:
+                self.resting.cancel()
+            for p in self.talking.values():
+                p.close()
 
     async def call(self, op, **args):
         if self.local and op == "run_task":

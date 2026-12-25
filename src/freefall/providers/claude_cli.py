@@ -37,11 +37,19 @@ FOLLOW_TURNS, FOLLOW_S = 14, 280  # the next task goes on in the last one's conv
 
 
 def find_claude() -> str | None:
-    """The user's Claude Code CLI: the native installer's place first, then PATH."""
+    """The user's Claude Code CLI: the native installer's place first, then PATH.
+    An app opened from the Finder has no shell PATH, so on the Mac the usual
+    install folders are looked through too, as for Codex."""
     home = Path.home()
-    for p in (home / ".local" / "bin" / ("claude.exe" if sys.platform == "win32" else "claude"),):
-        if p.is_file():
+    if sys.platform == "win32":
+        if (p := home / ".local" / "bin" / "claude.exe").is_file():
             return str(p)
+    else:
+        from .chatgpt import _candidate_dirs, trusted_executable
+
+        for folder in _candidate_dirs(home):
+            if p := trusted_executable(os.path.join(folder, "claude")):
+                return p
     found = shutil.which("claude")
     return found if found and not found.lower().endswith((".cmd", ".bat", ".ps1")) else None
 
@@ -188,6 +196,8 @@ class ClaudeCLIProvider:
         # Before each request the CLI looks for files and @mentions to attach: up to
         # 0.4 s for a planner that has none (the screenshot is in the message).
         env["CLAUDE_CODE_DISABLE_ATTACHMENTS"] = "1"
+        if sys.platform != "win32":  # an npm install starts the node beside it
+            env["PATH"] = os.pathsep.join([os.path.dirname(self.exe), env.get("PATH", os.defpath)])
         proc = await asyncio.create_subprocess_exec(
             *argv, cwd=str(self.workdir), env=env, limit=1 << 24,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
@@ -216,6 +226,13 @@ class ClaudeCLIProvider:
         if talk is not None:
             _kill(talk.proc)
         await self.warm(system)
+
+    def close(self) -> None:
+        """Nobody asks this provider any more: its processes end."""
+        for talk in (self._talk, self._spare):
+            if talk is not None:
+                _kill(talk.proc)
+        self._talk = self._spare = None
 
     def prime(self) -> None:
         """The user is about to send a task: have the waiting process answer one

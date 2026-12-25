@@ -15,6 +15,7 @@ private func firstLaunch(_ suite: String) throws -> (AppState, UserDefaults) {
     let state = AppState(store: store)
     state.keyIsSaved = { _ in false }
     state.chatgptSignIn = .missing  // never runs a Codex CLI
+    state.agentAccounts = [.claude: .missing]  // nor any other
     return (state, store)
 }
 
@@ -27,10 +28,21 @@ private func firstLaunch(_ suite: String) throws -> (AppState, UserDefaults) {
     #expect(state.brainArguments.suffix(2) == ["--stt-language", "tr"])
 }
 
-/// Once a model is chosen the page also says who receives the screen. The
-/// window has to grow with it, or the start button ends up below its edge.
 @MainActor
-@Test func theWelcomeWindowGrowsWhenAModelIsChosen() async throws {
+@Test func theClaudePlanIsReadyWithoutAKeyAndNamesAnthropic() throws {
+    let suite = "io.github.sdfallen.kuzgun.claude-plan-tests"
+    let (state, store) = try firstLaunch(suite)
+    defer { store.removePersistentDomain(forName: suite) }
+    state.useClaudePlan()
+    #expect(state.providerSpec == "claude-cli:claude-haiku-5-5")
+    #expect(state.modelOffer == nil)
+    #expect(state.shownRecipients.contains("Anthropic"))
+}
+
+/// Choosing a model changes the page's height, and the window has to follow,
+/// or the start button ends up outside it.
+@MainActor
+@Test func theWelcomeWindowFollowsItsPage() async throws {
     let suite = "io.github.sdfallen.kuzgun.welcome-tests"
     let (state, store) = try firstLaunch(suite)
     defer { store.removePersistentDomain(forName: suite) }
@@ -39,14 +51,16 @@ private func firstLaunch(_ suite: String) throws -> (AppState, UserDefaults) {
     let window = AppWindows.make("welcome", state: state)
     defer { window.orderOut(nil) }
     let view = try #require(window.contentViewController?.view)
-    view.layoutSubtreeIfNeeded()
-    let before = view.frame.height
-    state.provider = ChatGPTPlan.providerName
-    #expect(state.modelOffer == nil)
-    for _ in 0..<200 where view.frame.height <= before {
-        try await Task.sleep(for: .milliseconds(10))
-        view.layoutSubtreeIfNeeded()
+    func settled() async throws -> CGFloat {
+        for _ in 0..<50 {  // SwiftUI measures the new page on a later pass
+            try await Task.sleep(for: .milliseconds(10))
+            view.layoutSubtreeIfNeeded()
+        }
+        #expect(abs(view.frame.height - view.fittingSize.height) < 1)
+        return view.frame.height
     }
-    #expect(view.frame.height > before)
-    #expect(view.frame.height >= view.fittingSize.height)
+    let choosing = try await settled()
+    state.useClaudePlan()
+    let ready = try await settled()
+    #expect(choosing != ready)
 }
